@@ -1,14 +1,20 @@
-
 import React, { useEffect, useState } from "react";
 import { supabase, supabaseConfigured } from "./lib/supabase";
+
+const PHOTO_BUCKET = "profile-photos";
+const MAX_PHOTO_SIZE = 5 * 1024 * 1024;
+const ALLOWED_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 export default function App() {
   const [mode, setMode] = useState("signup");
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [photoLoading, setPhotoLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [photoFile, setPhotoFile] = useState(null);
+  const [photoPreview, setPhotoPreview] = useState("");
 
   const [form, setForm] = useState({
     name: "",
@@ -44,6 +50,12 @@ export default function App() {
     return () => listener.subscription.unsubscribe();
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (photoPreview) URL.revokeObjectURL(photoPreview);
+    };
+  }, [photoPreview]);
+
   async function loadProfile(userId) {
     const { data, error } = await supabase
       .from("profiles")
@@ -64,6 +76,146 @@ export default function App() {
       ...previous,
       [event.target.name]: event.target.value
     }));
+  }
+
+  function handlePhotoSelection(event) {
+    setError("");
+    setMessage("");
+
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    if (!ALLOWED_PHOTO_TYPES.includes(file.type)) {
+      setPhotoFile(null);
+      setPhotoPreview("");
+      setError("Please choose a JPG, PNG or WEBP image.");
+      event.target.value = "";
+      return;
+    }
+
+    if (file.size > MAX_PHOTO_SIZE) {
+      setPhotoFile(null);
+      setPhotoPreview("");
+      setError("Your profile photo must be 5 MB or smaller.");
+      event.target.value = "";
+      return;
+    }
+
+    setPhotoFile(file);
+    setPhotoPreview(URL.createObjectURL(file));
+  }
+
+  function getProfilePhotoUrl(path) {
+    if (!path) return "";
+    if (path.startsWith("http://") || path.startsWith("https://")) return path;
+
+    const { data } = supabase.storage
+      .from(PHOTO_BUCKET)
+      .getPublicUrl(path);
+
+    return data.publicUrl;
+  }
+
+  async function uploadProfilePhoto() {
+    if (!session?.user?.id || !photoFile) {
+      setError("Choose a photo before uploading.");
+      return;
+    }
+
+    setPhotoLoading(true);
+    setError("");
+    setMessage("");
+
+    const extension = photoFile.name.split(".").pop()?.toLowerCase() || "jpg";
+    const safeExtension = ["jpg", "jpeg", "png", "webp"].includes(extension)
+      ? extension
+      : "jpg";
+    const filePath = `${session.user.id}/${crypto.randomUUID()}.${safeExtension}`;
+
+    try {
+      const { error: uploadError } = await supabase.storage
+        .from(PHOTO_BUCKET)
+        .upload(filePath, photoFile, {
+          cacheControl: "3600",
+          upsert: false,
+          contentType: photoFile.type
+        });
+
+      if (uploadError) throw uploadError;
+
+      const previousPath = profile?.avatar_path || null;
+      const { data: updatedProfile, error: updateError } = await supabase
+        .from("profiles")
+        .update({
+          avatar_path: filePath,
+          updated_at: new Date().toISOString()
+        })
+        .eq("id", session.user.id)
+        .select("id, display_name, bio, gender, country, city, interests, avatar_path, is_active")
+        .single();
+
+      if (updateError) {
+        await supabase.storage.from(PHOTO_BUCKET).remove([filePath]);
+        throw updateError;
+      }
+
+      setProfile(updatedProfile);
+      setPhotoFile(null);
+      setPhotoPreview("");
+      setMessage("Your profile photo has been uploaded.");
+
+      if (previousPath && !previousPath.startsWith("http")) {
+        await supabase.storage.from(PHOTO_BUCKET).remove([previousPath]);
+      }
+    } catch (err) {
+      setError(err.message || "Your photo could not be uploaded.");
+    } finally {
+      setPhotoLoading(false);
+    }
+  }
+
+  async function removeProfilePhoto() {
+    if (!session?.user?.id || !profile?.avatar_path) return;
+
+    setPhotoLoading(true);
+    setError("");
+    setMessage("");
+
+    const previousPath = profile.avatar_path;
+
+    try {
+      const { data: updatedProfile, error: updateError } = await supabase
+        .from("profiles")
+        .update({
+          avatar_path: null,
+          updated_at: new Date().toISOString()
+        })
+        .eq("id", session.user.id)
+        .select("id, display_name, bio, gender, country, city, interests, avatar_path, is_active")
+        .single();
+
+      if (updateError) throw updateError;
+
+      setProfile(updatedProfile);
+
+      if (!previousPath.startsWith("http")) {
+        const { error: deleteError } = await supabase.storage
+          .from(PHOTO_BUCKET)
+          .remove([previousPath]);
+
+        if (deleteError) {
+          setMessage("Your profile photo was removed from your profile, but its stored file could not be deleted.");
+        } else {
+          setMessage("Your profile photo has been removed.");
+        }
+      } else {
+        setMessage("Your profile photo has been removed.");
+      }
+    } catch (err) {
+      setError(err.message || "Your profile photo could not be removed.");
+    } finally {
+      setPhotoLoading(false);
+    }
   }
 
   function calculateAge(dateString) {
@@ -176,12 +328,17 @@ export default function App() {
   }
 
   async function logout() {
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
+    setPhotoPreview("");
+    setPhotoFile(null);
     await supabase.auth.signOut();
     setSession(null);
     setProfile(null);
     setMode("login");
     setMessage("You have signed out.");
   }
+
+  const currentPhoto = photoPreview || getProfilePhotoUrl(profile?.avatar_path);
 
   if (!supabaseConfigured) {
     return (
@@ -266,6 +423,92 @@ export default function App() {
           <h1>Hello, {profile?.display_name || session.user.email}</h1>
           <p className="subtitle">Let's help people discover the real you.</p>
 
+          <section
+            aria-label="Profile photo"
+            style={{
+              margin: "24px 0",
+              padding: "22px",
+              border: "1px solid rgba(190, 150, 105, 0.3)",
+              borderRadius: "18px",
+              background: "rgba(255,255,255,0.04)",
+              textAlign: "center"
+            }}
+          >
+            <h2 style={{ margin: "0 0 14px", fontFamily: "inherit", fontSize: "1.15rem" }}>
+              Your profile photo
+            </h2>
+
+            {currentPhoto ? (
+              <img
+                src={currentPhoto}
+                alt="Your profile"
+                style={{
+                  width: "150px",
+                  height: "150px",
+                  objectFit: "cover",
+                  borderRadius: "50%",
+                  display: "block",
+                  margin: "0 auto 14px",
+                  border: "3px solid #c9a46a"
+                }}
+              />
+            ) : (
+              <div
+                aria-label="No profile photo selected"
+                style={{
+                  width: "150px",
+                  height: "150px",
+                  borderRadius: "50%",
+                  margin: "0 auto 14px",
+                  display: "grid",
+                  placeItems: "center",
+                  background: "rgba(201,164,106,0.12)",
+                  border: "2px dashed #c9a46a",
+                  color: "inherit",
+                  fontSize: "3rem"
+                }}
+              >
+                ♡
+              </div>
+            )}
+
+            <p style={{ margin: "0 0 14px", opacity: 0.8, fontSize: "0.9rem" }}>
+              Use a clear photo of yourself. JPG, PNG or WEBP, maximum 5 MB.
+            </p>
+
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={handlePhotoSelection}
+              disabled={photoLoading}
+              aria-label="Choose a profile photo"
+              style={{ display: "block", maxWidth: "100%", margin: "0 auto 14px" }}
+            />
+
+            {photoFile && (
+              <button
+                className="primary-button"
+                type="button"
+                onClick={uploadProfilePhoto}
+                disabled={photoLoading}
+                style={{ marginBottom: "10px" }}
+              >
+                {photoLoading ? "Uploading..." : "Upload profile photo"}
+              </button>
+            )}
+
+            {profile?.avatar_path && !photoFile && (
+              <button
+                className="logout-button"
+                type="button"
+                onClick={removeProfilePhoto}
+                disabled={photoLoading}
+              >
+                {photoLoading ? "Please wait..." : "Remove profile photo"}
+              </button>
+            )}
+          </section>
+
           <form onSubmit={saveProfile}>
             <label>Display name</label>
             <input name="name" value={form.name || profile?.display_name || ""} onChange={updateField} required />
@@ -307,4 +550,3 @@ export default function App() {
     </main>
   );
 }
-
