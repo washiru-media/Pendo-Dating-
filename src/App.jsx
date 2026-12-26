@@ -78,6 +78,15 @@ export default function App() {
   // Administrator dashboard state
   const [adminStats, setAdminStats] = useState(null);
   const [adminCheck, setAdminCheck] = useState("checking");
+  const [adminMembers, setAdminMembers] = useState([]);
+  const [adminMemberSearch, setAdminMemberSearch] = useState("");
+  const [adminMemberStatus, setAdminMemberStatus] = useState("all");
+  const [adminMembersLoading, setAdminMembersLoading] = useState(false);
+  const [adminMembersError, setAdminMembersError] = useState("");
+  const [adminMembersOffset, setAdminMembersOffset] = useState(0);
+  const [adminMembersHasMore, setAdminMembersHasMore] = useState(false);
+  const [adminMemberActionId, setAdminMemberActionId] = useState(null);
+  const ADMIN_MEMBERS_PAGE_SIZE = 20;
 
   const [form, setForm] = useState({
     name: "",
@@ -147,6 +156,76 @@ export default function App() {
       active = false;
     };
   }, [session?.user?.id]);
+
+  async function loadAdminMembers({ offset = 0, append = false } = {}) {
+    if (adminCheck !== "admin") return;
+
+    setAdminMembersLoading(true);
+    setAdminMembersError("");
+
+    const { data, error } = await supabase.rpc("pendo_admin_list_members", {
+      p_search: adminMemberSearch.trim() || null,
+      p_status: adminMemberStatus,
+      p_limit: ADMIN_MEMBERS_PAGE_SIZE + 1,
+      p_offset: offset
+    });
+
+    setAdminMembersLoading(false);
+
+    if (error) {
+      setAdminMembersError(error.message || "Could not load members.");
+      return;
+    }
+
+    const rows = data || [];
+    setAdminMembersHasMore(rows.length > ADMIN_MEMBERS_PAGE_SIZE);
+    const page = rows.slice(0, ADMIN_MEMBERS_PAGE_SIZE);
+    setAdminMembers(current => append ? [...current, ...page] : page);
+    setAdminMembersOffset(offset + page.length);
+  }
+
+  async function updateAdminMemberStatus(member) {
+    const nextStatus = !member.is_active;
+    const action = nextStatus ? "activate" : "deactivate";
+    if (!window.confirm(`Are you sure you want to ${action} ${member.display_name || "this member"}'s profile?`)) {
+      return;
+    }
+
+    setAdminMemberActionId(member.id);
+    setAdminMembersError("");
+
+    const { error } = await supabase.rpc("pendo_admin_set_member_status", {
+      p_member_id: member.id,
+      p_is_active: nextStatus
+    });
+
+    setAdminMemberActionId(null);
+
+    if (error) {
+      setAdminMembersError(error.message || `Could not ${action} member.`);
+      return;
+    }
+
+    setAdminMembers(current =>
+      current.map(item => item.id === member.id
+        ? { ...item, is_active: nextStatus }
+        : item
+      )
+    );
+    setAdminStats(current => current ? {
+      ...current,
+      active_members: Math.max(0, Number(current.active_members || 0) + (nextStatus ? 1 : -1))
+    } : current);
+  }
+
+  useEffect(() => {
+    if (adminCheck === "admin") {
+      setAdminMembersOffset(0);
+      loadAdminMembers({ offset: 0, append: false });
+    } else {
+      setAdminMembers([]);
+    }
+  }, [adminCheck, adminMemberStatus]);
 
   useEffect(() => {
     return () => {
@@ -1137,6 +1216,142 @@ export default function App() {
                   </div>
                 ))}
               </div>
+            </section>
+          )}
+
+          {adminCheck === "admin" && (
+            <section
+              aria-label="Member management"
+              style={{
+                margin: "20px 0",
+                padding: "18px",
+                border: "1px solid rgba(190, 150, 105, 0.35)",
+                borderRadius: "16px",
+                background: "rgba(255,255,255,0.035)"
+              }}
+            >
+              <div className="eyebrow">PENDO ADMINISTRATION</div>
+              <h2 style={{ margin: "8px 0" }}>Member management</h2>
+              <p className="subtitle">Search member profiles, review account status, and activate or deactivate profiles.</p>
+
+              <form
+                onSubmit={event => {
+                  event.preventDefault();
+                  setAdminMembersOffset(0);
+                  loadAdminMembers({ offset: 0, append: false });
+                }}
+                style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: "9px", margin: "14px 0" }}
+              >
+                <input
+                  value={adminMemberSearch}
+                  onChange={event => setAdminMemberSearch(event.target.value)}
+                  placeholder="Search name, country or city"
+                  aria-label="Search members"
+                />
+                <button type="submit" className="primary-button" disabled={adminMembersLoading}>Search</button>
+              </form>
+
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "14px" }}>
+                {[
+                  ["all", "All members"],
+                  ["active", "Active"],
+                  ["inactive", "Inactive"]
+                ].map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={adminMemberStatus === value ? "primary-button" : "logout-button"}
+                    onClick={() => setAdminMemberStatus(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="logout-button"
+                  onClick={() => loadAdminMembers({ offset: 0, append: false })}
+                  disabled={adminMembersLoading}
+                >
+                  Refresh
+                </button>
+              </div>
+
+              {adminMembersError && <p className="error-message" role="alert">{adminMembersError}</p>}
+              {adminMembersLoading && <p className="subtitle">Loading members...</p>}
+              {!adminMembersLoading && adminMembers.length === 0 && !adminMembersError && (
+                <p className="subtitle">No members found for this search.</p>
+              )}
+
+              <div style={{ display: "grid", gap: "10px" }}>
+                {adminMembers.map(member => (
+                  <article
+                    key={member.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: "12px",
+                      padding: "13px",
+                      borderRadius: "12px",
+                      border: "1px solid rgba(190, 150, 105, 0.22)",
+                      background: "rgba(255,255,255,0.035)"
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: "11px", minWidth: 0 }}>
+                      {member.avatar_path ? (
+                        <img
+                          src={supabase.storage.from(PHOTO_BUCKET).getPublicUrl(member.avatar_path).data.publicUrl}
+                          alt=""
+                          style={{ width: "46px", height: "46px", borderRadius: "50%", objectFit: "cover" }}
+                        />
+                      ) : (
+                        <div aria-hidden="true" style={{ width: "46px", height: "46px", borderRadius: "50%", display: "grid", placeItems: "center", background: "rgba(190,150,105,0.16)" }}>
+                          {(member.display_name || "M").slice(0, 1).toUpperCase()}
+                        </div>
+                      )}
+                      <div style={{ minWidth: 0 }}>
+                        <strong style={{ display: "block", overflowWrap: "anywhere" }}>{member.display_name || "Unnamed member"}</strong>
+                        <small style={{ opacity: 0.75 }}>
+                          {[member.city, member.country].filter(Boolean).join(", ") || "Location not provided"}
+                          {member.gender ? ` · ${member.gender}` : ""}
+                        </small>
+                        <div>
+                          <small style={{ color: member.is_active ? "#70c99a" : "#e5a0a0" }}>
+                            {member.is_active ? "Active profile" : "Inactive profile"}
+                          </small>
+                          {member.created_at && <small style={{ opacity: 0.65 }}> · Joined {new Date(member.created_at).toLocaleDateString()}</small>}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="logout-button"
+                      disabled={adminMemberActionId === member.id}
+                      onClick={() => updateAdminMemberStatus(member)}
+                    >
+                      {adminMemberActionId === member.id
+                        ? "Updating..."
+                        : member.is_active ? "Deactivate profile" : "Activate profile"}
+                    </button>
+                  </article>
+                ))}
+              </div>
+
+              {adminMembersHasMore && (
+                <button
+                  type="button"
+                  className="logout-button"
+                  style={{ marginTop: "14px" }}
+                  disabled={adminMembersLoading}
+                  onClick={() => loadAdminMembers({ offset: adminMembersOffset, append: true })}
+                >
+                  Load more members
+                </button>
+              )}
+              <p className="subtitle" style={{ marginTop: "12px", fontSize: "0.78rem" }}>
+                Profile deactivation hides a member from active discovery. It does not disable their sign-in account.
+              </p>
             </section>
           )}
 
