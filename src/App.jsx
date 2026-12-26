@@ -38,6 +38,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState("");
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
   // Public runtime settings used to enforce platform-wide feature controls.
   const [runtimeSettings, setRuntimeSettings] = useState(null);
   const [runtimeSettingsLoading, setRuntimeSettingsLoading] = useState(true);
@@ -1307,6 +1308,7 @@ export default function App() {
       if (error) throw error;
 
       await loadProfile(session.user.id);
+      setEditProfileOpen(false);
       setMessage("Your profile has been updated.");
     } catch (err) {
       setError(err.message);
@@ -1327,6 +1329,21 @@ export default function App() {
     setChatMessages([]);
     setMode("login");
     setMessage("You have signed out.");
+  }
+
+  function openProfileEditor() {
+    setForm(previous => ({
+      ...previous,
+      name: profile?.display_name || "",
+      gender: profile?.gender || "",
+      country: profile?.country || "",
+      city: profile?.city || "",
+      bio: profile?.bio || "",
+      interests: (profile?.interests || []).join(", ")
+    }));
+    setError("");
+    setMessage("");
+    setEditProfileOpen(true);
   }
 
   const currentPhoto = photoPreview || getProfilePhotoUrl(profile?.avatar_path);
@@ -1433,10 +1450,37 @@ export default function App() {
         .profile-card section[aria-label="Member discovery"] article h3 { font-size:1.13rem !important; margin-top:12px !important; }
         .profile-card section[aria-label="Member discovery"] article button { min-height:43px; }
         .profile-card section[aria-label="Messaging"] { scroll-margin-top:90px; }
+        .profile-summary-card { display:flex; align-items:center; gap:22px; margin:24px 0 !important; padding:22px !important; border:1px solid rgba(255,255,255,.10); border-radius:22px; background:linear-gradient(135deg,rgba(255,255,255,.06),rgba(255,255,255,.02)); box-shadow:0 16px 44px rgba(0,0,0,.18); animation:pendoRise .5s ease both; }
+        .profile-summary-photo-wrap { position:relative; flex:0 0 auto; width:116px; height:116px; }
+        .profile-summary-photo { width:116px; height:116px; display:block; object-fit:cover; border-radius:50%; border:3px solid #d7ad78; box-shadow:0 8px 26px rgba(0,0,0,.3); }
+        .profile-summary-placeholder { display:grid; place-items:center; background:rgba(201,164,106,.12); color:#e7bd85; font-size:3rem; }
+        .profile-photo-edit-button { position:absolute; right:-3px; bottom:1px; width:39px; height:39px; border:2px solid #1a1018 !important; border-radius:50%; color:#fff !important; background:linear-gradient(135deg,#f04470,#a91e50) !important; box-shadow:0 6px 18px rgba(240,68,112,.4); font-size:1.25rem; cursor:pointer; }
+        .profile-summary-copy { min-width:0; flex:1; }.profile-summary-copy h2 { margin:6px 0 !important; font-size:1.3rem; }
+        .profile-summary-copy p { margin:4px 0 8px; color:#c4b2bd; line-height:1.5; }.profile-summary-meta { color:#e7bd85; font-size:.85rem; margin-bottom:10px; }
+        .profile-summary-edit-link { padding:0; border:0; background:transparent; color:#f28ba6; font-weight:800; cursor:pointer; }
+        .profile-editor-backdrop { position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(5,3,7,.78); backdrop-filter:blur(12px); animation:pendoFade .2s ease both; }
+        .profile-editor-modal { width:min(100%,720px); max-height:min(90vh,900px); overflow:auto; padding:clamp(18px,3vw,30px); border:1px solid rgba(255,255,255,.14); border-radius:24px; background:linear-gradient(145deg,#281522,#100b12 78%); box-shadow:0 30px 100px rgba(0,0,0,.65); animation:pendoModalIn .28s cubic-bezier(.2,.8,.2,1) both; }
+        .profile-editor-header { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:20px; }.profile-editor-header h2 { margin:5px 0 !important; font-size:1.55rem; }.profile-editor-header p { margin:0; color:#c4b2bd; font-size:.9rem; }
+        .profile-editor-close { width:38px; height:38px; flex:0 0 auto; border:1px solid rgba(255,255,255,.14) !important; border-radius:50%; color:#fff !important; background:rgba(255,255,255,.07) !important; font-size:1.5rem; }
+        .profile-photo-editor-panel { display:flex; align-items:center; gap:18px; padding:16px; margin-bottom:20px; border:1px solid rgba(255,255,255,.09); border-radius:17px; background:rgba(255,255,255,.035); }
+        .profile-photo-editor-preview { width:92px; height:92px; object-fit:cover; border-radius:50%; border:2px solid #d7ad78; }.profile-photo-editor-controls { min-width:0; flex:1; display:flex; flex-direction:column; align-items:flex-start; gap:9px; }
+        .profile-photo-editor-controls p { margin:0; color:#bcaab4; font-size:.84rem; line-height:1.45; }.profile-photo-editor-controls input[type=file] { width:100%; font-size:.82rem; }
+        .profile-editor-fields { display:grid; grid-template-columns:1fr 1fr; gap:10px 14px; }.profile-editor-fields label { align-self:end; color:#c7aab5; font-size:.82rem; font-weight:700; }
+        .profile-editor-fields input,.profile-editor-fields select,.profile-editor-fields textarea { width:100%; min-width:0; }.profile-editor-fields textarea { grid-column:1 / -1; }
+        .profile-editor-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:20px; padding-top:16px; border-top:1px solid rgba(255,255,255,.09); }
+        @keyframes pendoFade { from { opacity:0; } to { opacity:1; } } @keyframes pendoModalIn { from { opacity:0; transform:translateY(18px) scale(.985); } to { opacity:1; transform:translateY(0) scale(1); } }
         footer { max-width:1440px; margin:28px auto 0 !important; color:#806b78 !important; font-size:.78rem; text-align:center; }
         @keyframes pendoRise { from { opacity:0; transform:translateY(18px); } to { opacity:1; transform:translateY(0); } }
         @keyframes pendoCardIn { from { opacity:0; transform:translateY(14px) scale(.985); } to { opacity:1; transform:translateY(0) scale(1); } }
         @media (max-width:700px) {
+          .profile-summary-card { align-items:flex-start; gap:14px; padding:16px !important; }
+          .profile-summary-photo-wrap,.profile-summary-photo { width:88px; height:88px; }
+          .profile-photo-edit-button { width:34px; height:34px; font-size:1.05rem; }
+          .profile-editor-backdrop { align-items:flex-end; padding:0; }
+          .profile-editor-modal { width:100%; max-height:92vh; border-radius:24px 24px 0 0; padding:20px 16px max(22px,env(safe-area-inset-bottom)); }
+          .profile-photo-editor-panel { align-items:flex-start; }.profile-photo-editor-preview { width:76px; height:76px; }
+          .profile-editor-fields { grid-template-columns:1fr; gap:8px; }.profile-editor-fields textarea { grid-column:auto; }
+          .profile-editor-actions { position:sticky; bottom:-1px; background:linear-gradient(180deg,rgba(16,11,18,.88),#100b12 28%); padding:14px 0 2px; }
           .app-shell { padding:0 12px 24px !important; }
           .navbar { margin-bottom:14px !important; padding:14px 4px !important; }
           .nav-tagline { max-width:125px; text-align:right; font-size:.7rem; }
@@ -2657,121 +2701,79 @@ export default function App() {
             </div>
           </section>
 
-          <section
-            aria-label="Profile photo"
-            style={{
-              margin: "24px 0",
-              padding: "22px",
-              border: "1px solid rgba(190, 150, 105, 0.3)",
-              borderRadius: "18px",
-              background: "rgba(255,255,255,0.04)",
-              textAlign: "center"
-            }}
-          >
-            <h2 style={{ margin: "0 0 14px", fontFamily: "inherit", fontSize: "1.15rem" }}>
-              Your profile photo
-            </h2>
-
-            {currentPhoto ? (
-              <img
-                src={currentPhoto}
-                alt="Your profile"
-                style={{
-                  width: "150px",
-                  height: "150px",
-                  objectFit: "cover",
-                  borderRadius: "50%",
-                  display: "block",
-                  margin: "0 auto 14px",
-                  border: "3px solid #c9a46a"
-                }}
-              />
-            ) : (
-              <div
-                aria-label="No profile photo selected"
-                style={{
-                  width: "150px",
-                  height: "150px",
-                  borderRadius: "50%",
-                  margin: "0 auto 14px",
-                  display: "grid",
-                  placeItems: "center",
-                  background: "rgba(201,164,106,0.12)",
-                  border: "2px dashed #c9a46a",
-                  color: "inherit",
-                  fontSize: "3rem"
-                }}
-              >
-                ♡
-              </div>
-            )}
-
-            <p style={{ margin: "0 0 14px", opacity: 0.8, fontSize: "0.9rem" }}>
-              Use a clear photo of yourself. JPG, PNG or WEBP, maximum 5 MB.
-            </p>
-
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={handlePhotoSelection}
-              disabled={photoLoading}
-              aria-label="Choose a profile photo"
-              style={{ display: "block", maxWidth: "100%", margin: "0 auto 14px" }}
-            />
-
-            {photoFile && (
-              <button
-                className="primary-button"
-                type="button"
-                onClick={uploadProfilePhoto}
-                disabled={photoLoading}
-                style={{ marginBottom: "10px" }}
-              >
-                {photoLoading ? "Uploading..." : "Upload profile photo"}
+          <section aria-label="Your profile summary" className="profile-summary-card">
+            <div className="profile-summary-photo-wrap">
+              {currentPhoto ? (
+                <img src={currentPhoto} alt="Your profile" className="profile-summary-photo" />
+              ) : (
+                <div className="profile-summary-photo profile-summary-placeholder" aria-label="No profile photo">♡</div>
+              )}
+              <button type="button" className="profile-photo-edit-button"
+                onClick={openProfileEditor}
+                aria-label="Edit profile and profile photo" title="Edit profile">✎</button>
+            </div>
+            <div className="profile-summary-copy">
+              <div className="eyebrow">YOUR PROFILE</div>
+              <h2>{profile?.display_name || "Complete your profile"}</h2>
+              <p>{profile?.bio || "Add a little about yourself so people can get to know you."}</p>
+              <div className="profile-summary-meta">{[profile?.city, profile?.country].filter(Boolean).join(", ") || "Add your location"}</div>
+              <button type="button" className="profile-summary-edit-link"
+                onClick={openProfileEditor}>
+                <span aria-hidden="true">✎</span> Edit profile
               </button>
-            )}
-
-            {profile?.avatar_path && !photoFile && (
-              <button
-                className="logout-button"
-                type="button"
-                onClick={removeProfilePhoto}
-                disabled={photoLoading}
-              >
-                {photoLoading ? "Please wait..." : "Remove profile photo"}
-              </button>
-            )}
+            </div>
           </section>
 
-          <form onSubmit={saveProfile}>
-            <label>Display name</label>
-            <input name="name" value={form.name || profile?.display_name || ""} onChange={updateField} required />
+          {editProfileOpen && (
+            <div className="profile-editor-backdrop" role="presentation"
+              onMouseDown={event => { if (event.target === event.currentTarget && !loading && !photoLoading) setEditProfileOpen(false); }}>
+              <section className="profile-editor-modal" role="dialog" aria-modal="true" aria-labelledby="profile-editor-title">
+                <div className="profile-editor-header">
+                  <div><div className="eyebrow">MAKE IT YOURS</div><h2 id="profile-editor-title">Edit your profile</h2>
+                    <p>Update your photo and the details people see.</p></div>
+                  <button type="button" className="profile-editor-close" onClick={() => setEditProfileOpen(false)}
+                    disabled={loading || photoLoading} aria-label="Close profile editor">×</button>
+                </div>
+                <section aria-label="Profile photo editor" className="profile-photo-editor-panel">
+                  {currentPhoto ? <img src={currentPhoto} alt="Your profile" className="profile-photo-editor-preview" />
+                    : <div className="profile-photo-editor-preview profile-summary-placeholder">♡</div>}
+                  <div className="profile-photo-editor-controls">
+                    <strong>Your profile photo</strong><p>JPG, PNG or WEBP, maximum 5 MB.</p>
+                    <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handlePhotoSelection}
+                      disabled={photoLoading} aria-label="Choose a profile photo" />
+                    {photoFile && <button className="primary-button" type="button" onClick={uploadProfilePhoto} disabled={photoLoading}>
+                      {photoLoading ? "Uploading..." : "Upload photo"}</button>}
+                    {profile?.avatar_path && !photoFile && <button className="logout-button" type="button"
+                      onClick={removeProfilePhoto} disabled={photoLoading}>{photoLoading ? "Please wait..." : "Remove photo"}</button>}
+                  </div>
+                </section>
+                <form className="profile-editor-form" onSubmit={saveProfile}>
+                  <div className="profile-editor-fields">
+                    <label>Display name</label>
+                    <input name="name" value={form.name || profile?.display_name || ""} onChange={updateField} required />
+                    <label>Gender</label>
+                    <select name="gender" value={form.gender || profile?.gender || ""} onChange={updateField}>
+                      <option value="">Select gender</option><option value="Woman">Woman</option><option value="Man">Man</option>
+                      <option value="Non-binary">Non-binary</option><option value="Prefer not to say">Prefer not to say</option>
+                    </select>
+                    <label>Country</label><input name="country" value={form.country || profile?.country || ""} onChange={updateField} placeholder="Your country" />
+                    <label>City</label><input name="city" value={form.city || profile?.city || ""} onChange={updateField} placeholder="Your city" />
+                    <label>About me</label><textarea name="bio" value={form.bio || profile?.bio || ""} onChange={updateField}
+                      placeholder="Tell people a little about yourself..." rows="4" />
+                    <label>Interests</label><input name="interests" value={form.interests || (profile?.interests || []).join(", ")}
+                      onChange={updateField} placeholder="Travel, music, business, nature..." />
+                  </div>
+                  <div className="profile-editor-actions">
+                    <button className="logout-button" type="button" onClick={() => setEditProfileOpen(false)} disabled={loading || photoLoading}>Cancel</button>
+                    <button className="primary-button" type="submit" disabled={loading || photoLoading}>{loading ? "Saving..." : "Save changes"}</button>
+                  </div>
+                </form>
+                {error && <p className="error-message">{error}</p>}
+                {message && <p className="success-message">{message}</p>}
+              </section>
+            </div>
+          )}
 
-            <label>Gender</label>
-            <select name="gender" value={form.gender || profile?.gender || ""} onChange={updateField}>
-              <option value="">Select gender</option>
-              <option value="Woman">Woman</option>
-              <option value="Man">Man</option>
-              <option value="Non-binary">Non-binary</option>
-              <option value="Prefer not to say">Prefer not to say</option>
-            </select>
-
-            <label>Country</label>
-            <input name="country" value={form.country || profile?.country || ""} onChange={updateField} placeholder="Your country" />
-
-            <label>City</label>
-            <input name="city" value={form.city || profile?.city || ""} onChange={updateField} placeholder="Your city" />
-
-            <label>About me</label>
-            <textarea name="bio" value={form.bio || profile?.bio || ""} onChange={updateField} placeholder="Tell people a little about yourself..." rows="4" />
-
-            <label>Interests</label>
-            <input name="interests" value={form.interests || (profile?.interests || []).join(", ")} onChange={updateField} placeholder="Travel, music, business, nature..." />
-
-            <button className="primary-button" type="submit" disabled={loading}>
-              {loading ? "Saving..." : "Save my profile"}
-            </button>
-          </form>
 
           {error && <p className="error-message">{error}</p>}
           {message && <p className="success-message">{message}</p>}
