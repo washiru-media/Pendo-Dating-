@@ -38,6 +38,11 @@ export default function App() {
   const [error, setError] = useState("");
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState("");
+  // Public runtime settings used to enforce platform-wide feature controls.
+  const [runtimeSettings, setRuntimeSettings] = useState(null);
+  const [runtimeSettingsLoading, setRuntimeSettingsLoading] = useState(true);
+  const [runtimeSettingsError, setRuntimeSettingsError] = useState("");
+
 
   // Discovery feed state
   const [members, setMembers] = useState([]);
@@ -119,6 +124,39 @@ export default function App() {
     interests: ""
   });
 
+  async function loadRuntimeSettings() {
+    const { data, error: settingsError } = await supabase.rpc("pendo_get_runtime_settings");
+    if (settingsError) {
+      setRuntimeSettingsError(settingsError.message || "Platform settings could not be loaded.");
+      setRuntimeSettingsLoading(false);
+      return;
+    }
+    setRuntimeSettings(data || {});
+    setRuntimeSettingsError("");
+    setRuntimeSettingsLoading(false);
+  }
+
+  useEffect(() => {
+    let active = true;
+    async function refreshRuntimeSettings() {
+      const { data, error: settingsError } = await supabase.rpc("pendo_get_runtime_settings");
+      if (!active) return;
+      if (settingsError) {
+        setRuntimeSettingsError(settingsError.message || "Platform settings could not be loaded.");
+      } else {
+        setRuntimeSettings(data || {});
+        setRuntimeSettingsError("");
+      }
+      setRuntimeSettingsLoading(false);
+    }
+    refreshRuntimeSettings();
+    const refreshInterval = window.setInterval(refreshRuntimeSettings, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(refreshInterval);
+    };
+  }, []);
+
   useEffect(() => {
     if (!supabase) return;
 
@@ -140,6 +178,12 @@ export default function App() {
 
     return () => listener.subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (!runtimeSettingsLoading && runtimeSettings?.registrations_enabled === false && mode === "signup") {
+      setMode("login");
+    }
+  }, [runtimeSettingsLoading, runtimeSettings?.registrations_enabled, mode]);
 
   useEffect(() => {
     let active = true;
@@ -402,6 +446,7 @@ export default function App() {
     }
 
     setAdminSettings(current => ({ ...current, [settingKey]: valueToSave }));
+    await loadRuntimeSettings();
     setAdminSettingsMessage(`${settingKey.replaceAll("_", " ")} saved successfully.`);
   }
 
@@ -674,6 +719,12 @@ export default function App() {
 
   async function loadDiscovery(mode = discoveryMode) {
     if (!session?.user?.id) return;
+    if (runtimeSettings?.discovery_enabled === false) {
+      setMembers([]);
+      setDiscoveryError("Member discovery is temporarily disabled by the platform administrator.");
+      setDiscoveryLoading(false);
+      return;
+    }
 
     setDiscoveryLoading(true);
     setDiscoveryError("");
@@ -703,6 +754,10 @@ export default function App() {
 
   async function toggleLike(member) {
     if (!session?.user?.id || !member?.member_id) return;
+    if (runtimeSettings?.likes_enabled === false && !member.has_liked_them) {
+      setDiscoveryError("Sending likes is temporarily disabled by the platform administrator.");
+      return;
+    }
 
     const memberId = member.member_id;
     if (likingMemberIds.includes(memberId)) return;
@@ -947,6 +1002,10 @@ export default function App() {
 
   async function sendChatMessage(event) {
     event.preventDefault();
+    if (runtimeSettings?.messaging_enabled === false) {
+      setMessagingError("Messaging is temporarily disabled by the platform administrator.");
+      return;
+    }
     const body = messageDraft.trim();
 
     if (!body || !selectedConversation?.id || !session?.user?.id || sendingMessage) {
@@ -1166,8 +1225,18 @@ export default function App() {
       }
 
       if (mode === "signup") {
-        if (calculateAge(form.birthDate) < 18) {
-          throw new Error("Pendo Dating is only available to adults aged 18 and above.");
+        if (runtimeSettingsLoading) {
+          throw new Error("Platform settings are still loading. Please try again.");
+        }
+        if (runtimeSettings?.registrations_enabled === false) {
+          throw new Error("New registrations are temporarily disabled. Please try again later.");
+        }
+        if (runtimeSettings?.maintenance_mode === true) {
+          throw new Error("New registrations are unavailable during platform maintenance.");
+        }
+        const configuredMinimumAge = Number(runtimeSettings?.minimum_age || 18);
+        if (calculateAge(form.birthDate) < configuredMinimumAge) {
+          throw new Error(`Pendo Dating is only available to members aged ${configuredMinimumAge} and above.`);
         }
 
         const { data, error } = await supabase.auth.signUp({
@@ -1276,12 +1345,129 @@ export default function App() {
 
   return (
     <main className="app-shell">
+
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
+        :root { color-scheme: dark; --pendo-rose:#f04470; --pendo-wine:#741b3b; --pendo-gold:#e7bd85; --pendo-ink:#09070b; }
+        * { box-sizing:border-box; }
+        html { scroll-behavior:smooth; }
+        body { margin:0; background:#09070b; }
+        .app-shell {
+          min-height:100vh; padding:0 clamp(14px,3vw,42px) 34px !important;
+          color:#fff !important; font-family:'DM Sans',sans-serif !important;
+          background:
+            radial-gradient(ellipse at 12% 0%,rgba(160,31,72,.32),transparent 36%),
+            radial-gradient(ellipse at 88% 18%,rgba(105,26,58,.22),transparent 34%),
+            linear-gradient(145deg,#100910 0%,#09070b 58%,#140912 100%) !important;
+          overflow:hidden;
+        }
+        .navbar {
+          position:sticky; top:0; z-index:30; width:100%; max-width:1440px; margin:0 auto 28px !important;
+          padding:18px clamp(4px,1.5vw,20px) !important; display:flex; align-items:center; justify-content:space-between;
+          background:rgba(12,8,13,.78); backdrop-filter:blur(18px); border-bottom:1px solid rgba(255,255,255,.08);
+        }
+        .brand { font-family:'Manrope',sans-serif !important; font-size:clamp(1.45rem,3vw,2rem) !important; font-weight:800 !important; letter-spacing:-1.5px; color:#fff !important; text-decoration:none; }
+        .brand span { color:#f04470 !important; }
+        .nav-tagline { color:#c7aab5 !important; font-size:.86rem; }
+        .profile-card {
+          width:min(100%,1440px) !important; margin:0 auto !important; padding:clamp(18px,3vw,34px) !important;
+          border:1px solid rgba(255,255,255,.09) !important; border-radius:28px !important;
+          background:linear-gradient(145deg,rgba(34,19,30,.94),rgba(13,10,16,.96)) !important;
+          box-shadow:0 28px 90px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.05);
+          animation:pendoRise .7s cubic-bezier(.2,.75,.25,1) both;
+        }
+        .profile-card > h1 { font-family:'Manrope',sans-serif !important; font-size:clamp(1.8rem,4vw,3rem) !important; letter-spacing:-1.5px; margin:8px 0 !important; }
+        .eyebrow { color:#f28ba6 !important; letter-spacing:2px !important; font-size:.68rem !important; font-weight:800 !important; }
+        .subtitle { color:#bcaab4 !important; }
+        .profile-card section[aria-label] {
+          border:1px solid rgba(255,255,255,.085) !important; border-radius:22px !important;
+          background:linear-gradient(135deg,rgba(255,255,255,.055),rgba(255,255,255,.018)) !important;
+          box-shadow:0 16px 44px rgba(0,0,0,.16); backdrop-filter:blur(12px);
+          transition:border-color .3s ease,transform .3s ease,box-shadow .3s ease;
+        }
+        .profile-card section[aria-label]:hover { border-color:rgba(240,68,112,.25) !important; }
+        .profile-card h2,.profile-card h3 { font-family:'Manrope',sans-serif !important; letter-spacing:-.35px; }
+        .app-shell input,.app-shell select,.app-shell textarea {
+          background:rgba(8,6,10,.72) !important; color:#fff !important; border:1px solid rgba(255,255,255,.14) !important;
+          border-radius:12px !important; padding:12px 14px !important; outline:none; transition:border-color .2s,box-shadow .2s,background .2s;
+        }
+        .app-shell input:focus,.app-shell select:focus,.app-shell textarea:focus {
+          border-color:#e94c78 !important; box-shadow:0 0 0 3px rgba(233,76,120,.14) !important;
+        }
+        .app-shell button { font-family:'DM Sans',sans-serif !important; transition:transform .22s ease,box-shadow .22s ease,background .22s ease,border-color .22s ease; }
+        .app-shell button:not(:disabled):hover { transform:translateY(-2px); }
+        .app-shell button:disabled { opacity:.58; cursor:not-allowed; }
+        .primary-button {
+          border:0 !important; border-radius:999px !important; padding:12px 20px !important;
+          color:white !important; font-weight:800 !important; letter-spacing:.1px;
+          background:linear-gradient(110deg,#f04470,#a91e50) !important;
+          box-shadow:0 8px 24px rgba(207,39,91,.24) !important;
+        }
+        .primary-button:hover:not(:disabled) { box-shadow:0 12px 30px rgba(240,68,112,.38) !important; }
+        .logout-button {
+          border:1px solid rgba(255,255,255,.15) !important; border-radius:999px !important; padding:11px 17px !important;
+          color:#f4eaf0 !important; background:rgba(255,255,255,.055) !important;
+        }
+        .auth-card {
+          width:min(100%,510px) !important; margin:7vh auto 40px !important; padding:clamp(24px,5vw,42px) !important;
+          border:1px solid rgba(255,255,255,.11) !important; border-radius:28px !important;
+          background:linear-gradient(145deg,rgba(49,20,37,.96),rgba(13,9,15,.98)) !important;
+          box-shadow:0 30px 100px rgba(0,0,0,.5); animation:pendoRise .65s ease both;
+        }
+        .auth-card h1 { font:800 clamp(2.2rem,7vw,3.5rem)/1.05 'Manrope',sans-serif !important; letter-spacing:-2px; }
+        .auth-tabs { display:flex; gap:8px; padding:5px; border-radius:999px; background:rgba(0,0,0,.28); }
+        .auth-tabs button { flex:1; border:0; border-radius:999px; padding:11px; color:#d7c4ce; background:transparent; }
+        .auth-tabs button.active { color:#fff; background:linear-gradient(110deg,#e94370,#9d204d); box-shadow:0 5px 18px rgba(220,45,100,.25); }
+        .profile-card section[aria-label="Member discovery"] > div[style*="grid-template-columns: repeat(auto-fit, minmax(220px"] { grid-template-columns:repeat(auto-fill,minmax(min(100%,245px),1fr)) !important; }
+        .profile-card section[aria-label="Member discovery"] article {
+          position:relative; overflow:hidden; padding:10px !important; border-radius:20px !important;
+          background:linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.025)) !important;
+          border:1px solid rgba(255,255,255,.1) !important; box-shadow:0 12px 28px rgba(0,0,0,.22);
+          animation:pendoCardIn .55s both; transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .35s,border-color .35s !important;
+        }
+        .profile-card section[aria-label="Member discovery"] article:hover { transform:translateY(-7px) !important; border-color:rgba(240,68,112,.48) !important; box-shadow:0 22px 44px rgba(0,0,0,.38); }
+        .profile-card section[aria-label="Member discovery"] article img {
+          height:290px !important; border-radius:14px !important; object-fit:cover; transition:transform .65s cubic-bezier(.2,.8,.2,1),filter .4s;
+        }
+        .profile-card section[aria-label="Member discovery"] article:hover img { transform:scale(1.045); filter:saturate(1.08); }
+        .profile-card section[aria-label="Member discovery"] article h3 { font-size:1.13rem !important; margin-top:12px !important; }
+        .profile-card section[aria-label="Member discovery"] article button { min-height:43px; }
+        .profile-card section[aria-label="Messaging"] { scroll-margin-top:90px; }
+        footer { max-width:1440px; margin:28px auto 0 !important; color:#806b78 !important; font-size:.78rem; text-align:center; }
+        @keyframes pendoRise { from { opacity:0; transform:translateY(18px); } to { opacity:1; transform:translateY(0); } }
+        @keyframes pendoCardIn { from { opacity:0; transform:translateY(14px) scale(.985); } to { opacity:1; transform:translateY(0) scale(1); } }
+        @media (max-width:700px) {
+          .app-shell { padding:0 12px 24px !important; }
+          .navbar { margin-bottom:14px !important; padding:14px 4px !important; }
+          .nav-tagline { max-width:125px; text-align:right; font-size:.7rem; }
+          .profile-card { padding:15px !important; border-radius:21px !important; }
+          .profile-card section[aria-label] { padding:15px !important; border-radius:18px !important; }
+          .profile-card section[aria-label="Member discovery"] article img { height:245px !important; }
+          .profile-card section[aria-label="Member discovery"] > div[style*="grid-template-columns: repeat(auto-fit, minmax(220px"] { grid-template-columns:repeat(2,minmax(0,1fr)) !important; gap:9px !important; }
+          .profile-card section[aria-label="Member discovery"] article { padding:8px !important; }
+          .profile-card section[aria-label="Member discovery"] article img { height:190px !important; }
+        }
+        @media (max-width:390px) {
+          .profile-card section[aria-label="Member discovery"] > div[style*="grid-template-columns: repeat(auto-fit, minmax(220px"] { grid-template-columns:1fr !important; }
+          .profile-card section[aria-label="Member discovery"] article img { height:260px !important; }
+        }
+        @media (prefers-reduced-motion:reduce) {
+          *,*::before,*::after { scroll-behavior:auto !important; animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; }
+        }
+      `}</style>
       <nav className="navbar">
         <a className="brand" href="/">Pendo<span>Dating</span></a>
         <span className="nav-tagline">Meaningful connections. Worldwide.</span>
       </nav>
 
-      {!session ? (
+      {session && runtimeSettings?.maintenance_mode === true && adminCheck !== "admin" && adminCheck !== "checking" ? (
+        <section className="auth-card">
+          <div className="eyebrow">TEMPORARILY UNAVAILABLE</div>
+          <h1>We’ll be back soon.</h1>
+          <p className="subtitle">Pendo Dating is temporarily undergoing scheduled maintenance. Please check back shortly.</p>
+          {runtimeSettingsError && <p className="error-message">{runtimeSettingsError}</p>}
+        </section>
+      ) : !session ? (
         <section className="auth-card">
           <div className="eyebrow">A WORLD OF CONNECTIONS</div>
           <h1>{mode === "signup" ? "Find your person." : "Welcome back."}</h1>
@@ -1295,6 +1481,7 @@ export default function App() {
             <button
               type="button"
               className={mode === "signup" ? "active" : ""}
+              disabled={runtimeSettingsLoading || runtimeSettings?.registrations_enabled === false || runtimeSettings?.maintenance_mode === true}
               onClick={() => { setMode("signup"); setError(""); setMessage(""); }}
             >
               Create account
@@ -1793,7 +1980,7 @@ export default function App() {
                   <article style={{ padding: "14px", borderRadius: "12px", border: "1px solid rgba(190,150,105,0.25)" }}>
                     <strong>Platform access and features</strong>
                     {[
-                      ["maintenance_mode", "Maintenance mode", "Restricts normal platform access only if the application is wired to enforce it."],
+                      ["maintenance_mode", "Maintenance mode", "Blocks normal member access during maintenance while administrators retain dashboard access."],
                       ["registrations_enabled", "New member registrations", "Allow or disallow new account registration."],
                       ["messaging_enabled", "Member messaging", "Allow or disallow messaging."],
                       ["likes_enabled", "Member likes", "Allow or disallow sending likes."],
