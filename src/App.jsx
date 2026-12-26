@@ -29,6 +29,7 @@ export default function App() {
     maxAge: "100",
     interest: ""
   });
+  const [likingMemberIds, setLikingMemberIds] = useState([]);
 
   const [form, setForm] = useState({
     name: "",
@@ -120,6 +121,48 @@ export default function App() {
     }
 
     setDiscoveryLoading(false);
+  }
+
+  async function toggleLike(member) {
+    if (!session?.user?.id || !member?.member_id) return;
+
+    const memberId = member.member_id;
+    if (likingMemberIds.includes(memberId)) return;
+
+    setLikingMemberIds(previous => [...previous, memberId]);
+    setDiscoveryError("");
+
+    try {
+      if (member.has_liked_them) {
+        const { error: deleteError } = await supabase
+          .from("likes")
+          .delete()
+          .eq("liker_id", session.user.id)
+          .eq("liked_id", memberId);
+
+        if (deleteError) throw deleteError;
+      } else {
+        const { error: insertError } = await supabase
+          .from("likes")
+          .insert({
+            liker_id: session.user.id,
+            liked_id: memberId
+          });
+
+        if (insertError) {
+          // A duplicate like may occur if the same action is submitted twice.
+          if (insertError.code !== "23505") throw insertError;
+        }
+      }
+
+      await loadDiscovery(discoveryMode);
+    } catch (err) {
+      setDiscoveryError(
+        err.message || "Your like could not be saved. Please try again."
+      );
+    } finally {
+      setLikingMemberIds(previous => previous.filter(id => id !== memberId));
+    }
   }
 
   function updateDiscoveryFilter(event) {
@@ -657,6 +700,24 @@ export default function App() {
                         </span>
                       )}
                     </div>
+                    <button
+                      type="button"
+                      className={member.has_liked_them ? "logout-button" : "primary-button"}
+                      onClick={() => toggleLike(member)}
+                      disabled={likingMemberIds.includes(member.member_id)}
+                      aria-label={member.has_liked_them ? `Unlike ${member.display_name}` : `Like ${member.display_name}`}
+                      style={{ width: "100%", marginTop: "14px" }}
+                    >
+                      {likingMemberIds.includes(member.member_id)
+                        ? "Please wait..."
+                        : member.has_liked_you && member.has_liked_them
+                          ? "♥ It's a Match"
+                          : member.has_liked_them
+                            ? "♥ Liked · Unlike"
+                            : member.has_liked_you
+                              ? "♥ Like Back"
+                              : "♡ Like"}
+                    </button>
                   </article>
                 );
               })}
