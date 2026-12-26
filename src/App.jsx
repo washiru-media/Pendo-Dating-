@@ -31,6 +31,16 @@ export default function App() {
   });
   const [likingMemberIds, setLikingMemberIds] = useState([]);
 
+  // Messaging state
+  const [conversations, setConversations] = useState([]);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
+  const [selectedConversation, setSelectedConversation] = useState(null);
+  const [chatMessages, setChatMessages] = useState([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [messageDraft, setMessageDraft] = useState("");
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [messagingError, setMessagingError] = useState("");
+
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -74,10 +84,40 @@ export default function App() {
   useEffect(() => {
     if (session?.user?.id) {
       loadDiscovery("discover");
+      loadConversations(session.user.id);
     } else {
       setMembers([]);
+      setConversations([]);
+      setSelectedConversation(null);
+      setChatMessages([]);
     }
   }, [session?.user?.id]);
+
+  // Subscribe to new messages in the currently open conversation.
+  useEffect(() => {
+    if (!session?.user?.id || !selectedConversation?.id) return;
+
+    const channel = supabase
+      .channel(`pendo-chat-${selectedConversation.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "messages",
+          filter: `conversation_id=eq.${selectedConversation.id}`
+        },
+        () => {
+          loadMessages(selectedConversation);
+          loadConversations(session.user.id);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [session?.user?.id, selectedConversation?.id]);
 
   async function loadProfile(userId) {
     const { data, error } = await supabase
@@ -162,6 +202,159 @@ export default function App() {
       );
     } finally {
       setLikingMemberIds(previous => previous.filter(id => id !== memberId));
+    }
+  }
+
+  async function loadConversations(userId = session?.user?.id) {
+    if (!userId) return;
+
+    setConversationsLoading(true);
+    setMessagingError("");
+
+    try {
+      const { data: rows, error: conversationsError } = await supabase
+        .from("conversations")
+        .select("id, user_a, user_b, created_at")
+        .or(`user_a.eq.${userId},user_b.eq.${userId}`)
+        .order("created_at", { ascending: false });
+
+      if (conversationsError) throw conversationsError;
+
+      const conversationRows = rows || [];
+      if (conversationRows.length === 0) {
+        setConversations([]);
+        return;
+      }
+
+      const otherIds = [...new Set(conversationRows.map(row =>
+        row.user_a === userId ? row.user_b : row.user_a
+      ))];
+
+      const { data: otherProfiles, error: profilesError } = await supabase
+        .from("profiles")
+        .select("id, display_name, avatar_path, country, city")
+        .in("id", otherIds);
+
+      if (profilesError) throw profilesError;
+
+      const profileMap = new Map((otherProfiles || []).map(item => [item.id, item]));
+
+      const { data: recentMessages, error: recentError } = await supabase
+        .from("messages")
+        .select("id, conversation_id, sender_id, body, created_at, read_at")
+        .in("conversation_id", conversationRows.map(row => row.id))
+        .order("created_at", { ascending: false });
+
+      if (recentError) throw recentError;
+
+      const latestByConversation = new Map();
+      const unreadByConversation = new Map();
+
+      (recentMessages || []).forEach(item => {
+        if (!latestByConversation.has(item.conversation_id)) {
+          latestByConversation.set(item.conversation_id, item);
+        }
+        if (item.sender_id !== userId && !item.read_at) {
+          unreadByConversation.set(
+            item.conversation_id,
+            (unreadByConversation.get(item.conversation_id) || 0) + 1
+          );
+        }
+      });
+
+      setConversations(conversationRows.map(row => {
+        const otherId = row.user_a === userId ? row.user_b : row.user_a;
+        return {
+          ...row,
+          otherMember: profileMap.get(otherId) || {
+            id: otherId,
+            display_name: "Pendo member",
+            avatar_path: null
+          },
+          lastMessage: latestByConversation.get(row.id) || null,
+          unreadCount: unreadByConversation.get(row.id) || 0
+        };
+      }).sort((a, b) => {
+        const aDate = a.lastMessage?.created_at || a.created_at;
+        const bDate = b.lastMessage?.created_at || b.created_at;
+        return new Date(bDate) - new Date(aDate);
+      }));
+    } catch (err) {
+      setMessagingError(err.message || "Your conversations could not be loaded.");
+    } finally {
+      setConversationsLoading(false);
+    }
+  }
+
+  async function loadMessages(conversation) {
+    if (!conversation?.id) return;
+
+    setMessagesLoading(true);
+    setMessagingError("");
+
+    try {
+      const { data, error: messagesError } = await supabase
+        .from("messages")
+        .select("id, conversation_id, sender_id, body, created_at, read_at")
+        .eq("conversation_id", conversation.id)
+        .order("created_at", { ascending: true });
+
+      if (messagesError) throw messagesError;
+      setChatMessages(data || []);
+
+      const { error: readError } = await supabase.rpc("mark_messages_read", {
+        p_conversation_id: conversation.id
+      });
+      if (readError) throw readError;
+
+      setChatMessages(previous => previous.map(item =>
+        item.sender_id !== session.user.id && !item.read_at
+          ? { ...item, read_at: new Date().toISOString() }
+          : item
+      ));
+      await loadConversations(session.user.id);
+    } catch (err) {
+      setMessagingError(err.message || "Messages could not be loaded.");
+    } finally {
+      setMessagesLoading(false);
+    }
+  }
+
+  async function openConversation(conversation) {
+    setSelectedConversation(conversation);
+    setChatMessages([]);
+    await loadMessages(conversation);
+  }
+
+  async function sendChatMessage(event) {
+    event.preventDefault();
+    const body = messageDraft.trim();
+
+    if (!body || !selectedConversation?.id || !session?.user?.id || sendingMessage) {
+      return;
+    }
+
+    setSendingMessage(true);
+    setMessagingError("");
+
+    try {
+      const { error: sendError } = await supabase
+        .from("messages")
+        .insert({
+          conversation_id: selectedConversation.id,
+          sender_id: session.user.id,
+          body
+        });
+
+      if (sendError) throw sendError;
+
+      setMessageDraft("");
+      await loadMessages(selectedConversation);
+      await loadConversations(session.user.id);
+    } catch (err) {
+      setMessagingError(err.message || "Your message could not be sent.");
+    } finally {
+      setSendingMessage(false);
     }
   }
 
@@ -436,6 +629,9 @@ export default function App() {
     await supabase.auth.signOut();
     setSession(null);
     setProfile(null);
+    setConversations([]);
+    setSelectedConversation(null);
+    setChatMessages([]);
     setMode("login");
     setMessage("You have signed out.");
   }
@@ -721,6 +917,259 @@ export default function App() {
                   </article>
                 );
               })}
+            </div>
+          </section>
+
+          <section
+            aria-label="Messages and conversations"
+            style={{
+              margin: "24px 0",
+              padding: "20px",
+              border: "1px solid rgba(190, 150, 105, 0.3)",
+              borderRadius: "18px",
+              background: "rgba(255,255,255,0.04)"
+            }}
+          >
+            <div style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "12px",
+              flexWrap: "wrap",
+              marginBottom: "14px"
+            }}>
+              <div>
+                <div className="eyebrow">YOUR CONNECTIONS</div>
+                <h2 style={{ margin: "4px 0", fontFamily: "inherit", fontSize: "1.35rem" }}>
+                  Messages
+                </h2>
+                <p style={{ margin: 0, opacity: 0.75, fontSize: "0.88rem" }}>
+                  Chat privately with people you've matched with.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="logout-button"
+                onClick={() => loadConversations()}
+                disabled={conversationsLoading}
+              >
+                {conversationsLoading ? "Refreshing..." : "Refresh"}
+              </button>
+            </div>
+
+            {messagingError && (
+              <p className="error-message" role="alert">{messagingError}</p>
+            )}
+
+            <div style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))",
+              gap: "14px",
+              alignItems: "stretch"
+            }}>
+              <div style={{
+                border: "1px solid rgba(190, 150, 105, 0.22)",
+                borderRadius: "14px",
+                padding: "10px",
+                minWidth: 0
+              }}>
+                <h3 style={{ margin: "4px 4px 10px", fontSize: "0.95rem" }}>
+                  Your matches
+                </h3>
+
+                {conversationsLoading && conversations.length === 0 && (
+                  <p style={{ opacity: 0.7, fontSize: "0.85rem" }}>Loading conversations...</p>
+                )}
+
+                {!conversationsLoading && conversations.length === 0 && (
+                  <p style={{ opacity: 0.7, fontSize: "0.85rem", lineHeight: 1.5 }}>
+                    No conversations yet. When you and another member like each other, your match will appear here.
+                  </p>
+                )}
+
+                <div style={{ display: "grid", gap: "7px" }}>
+                  {conversations.map(conversation => {
+                    const person = conversation.otherMember;
+                    const photo = getProfilePhotoUrl(person?.avatar_path);
+                    const active = selectedConversation?.id === conversation.id;
+
+                    return (
+                      <button
+                        key={conversation.id}
+                        type="button"
+                        onClick={() => openConversation(conversation)}
+                        aria-pressed={active}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "9px",
+                          width: "100%",
+                          textAlign: "left",
+                          padding: "9px",
+                          borderRadius: "11px",
+                          border: active
+                            ? "1px solid #c9a46a"
+                            : "1px solid rgba(190, 150, 105, 0.16)",
+                          background: active
+                            ? "rgba(201,164,106,0.16)"
+                            : "rgba(0,0,0,0.10)",
+                          color: "inherit",
+                          cursor: "pointer"
+                        }}
+                      >
+                        {photo ? (
+                          <img
+                            src={photo}
+                            alt=""
+                            style={{ width: "42px", height: "42px", borderRadius: "50%", objectFit: "cover", flexShrink: 0 }}
+                          />
+                        ) : (
+                          <span style={{
+                            width: "42px", height: "42px", borderRadius: "50%",
+                            display: "grid", placeItems: "center",
+                            background: "rgba(201,164,106,0.16)", flexShrink: 0
+                          }}>♡</span>
+                        )}
+                        <span style={{ minWidth: 0, flex: 1 }}>
+                          <strong style={{ display: "block", fontSize: "0.87rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {person?.display_name || "Pendo member"}
+                          </strong>
+                          <span style={{ display: "block", fontSize: "0.75rem", opacity: 0.68, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {conversation.lastMessage?.body || "Start a conversation"}
+                          </span>
+                        </span>
+                        {conversation.unreadCount > 0 && (
+                          <span style={{
+                            minWidth: "21px", height: "21px", padding: "0 5px",
+                            borderRadius: "20px", display: "grid", placeItems: "center",
+                            background: "#c9a46a", color: "#21170f",
+                            fontSize: "0.72rem", fontWeight: 700
+                          }}>
+                            {conversation.unreadCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div style={{
+                border: "1px solid rgba(190, 150, 105, 0.22)",
+                borderRadius: "14px",
+                padding: "12px",
+                minWidth: 0,
+                display: "flex",
+                flexDirection: "column",
+                minHeight: "350px"
+              }}>
+                {selectedConversation ? (
+                  <>
+                    <div style={{
+                      paddingBottom: "10px",
+                      borderBottom: "1px solid rgba(190, 150, 105, 0.2)",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "9px"
+                    }}>
+                      {getProfilePhotoUrl(selectedConversation.otherMember?.avatar_path) ? (
+                        <img
+                          src={getProfilePhotoUrl(selectedConversation.otherMember?.avatar_path)}
+                          alt=""
+                          style={{ width: "38px", height: "38px", borderRadius: "50%", objectFit: "cover" }}
+                        />
+                      ) : (
+                        <span style={{ width: "38px", height: "38px", borderRadius: "50%", display: "grid", placeItems: "center", background: "rgba(201,164,106,0.16)" }}>♡</span>
+                      )}
+                      <div>
+                        <strong>{selectedConversation.otherMember?.display_name || "Pendo member"}</strong>
+                        <div style={{ fontSize: "0.75rem", opacity: 0.65 }}>Private conversation</div>
+                      </div>
+                    </div>
+
+                    <div
+                      aria-live="polite"
+                      style={{
+                        flex: 1,
+                        minHeight: "230px",
+                        maxHeight: "430px",
+                        overflowY: "auto",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "9px",
+                        padding: "12px 2px"
+                      }}
+                    >
+                      {messagesLoading && chatMessages.length === 0 && (
+                        <p style={{ textAlign: "center", opacity: 0.65 }}>Loading messages...</p>
+                      )}
+                      {!messagesLoading && chatMessages.length === 0 && (
+                        <p style={{ textAlign: "center", opacity: 0.65, margin: "auto", fontSize: "0.88rem" }}>
+                          Say hello and start your conversation.
+                        </p>
+                      )}
+                      {chatMessages.map(chatMessage => {
+                        const own = chatMessage.sender_id === session.user.id;
+                        return (
+                          <div
+                            key={chatMessage.id}
+                            style={{
+                              alignSelf: own ? "flex-end" : "flex-start",
+                              maxWidth: "85%",
+                              padding: "9px 12px",
+                              borderRadius: own ? "14px 14px 3px 14px" : "14px 14px 14px 3px",
+                              background: own ? "rgba(201,164,106,0.24)" : "rgba(255,255,255,0.09)",
+                              border: "1px solid rgba(190, 150, 105, 0.16)",
+                              overflowWrap: "anywhere"
+                            }}
+                          >
+                            <div style={{ whiteSpace: "pre-wrap", fontSize: "0.9rem" }}>{chatMessage.body}</div>
+                            <div style={{ display: "flex", justifyContent: "flex-end", gap: "5px", marginTop: "4px", fontSize: "0.68rem", opacity: 0.65 }}>
+                              <time dateTime={chatMessage.created_at}>
+                                {new Date(chatMessage.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                              </time>
+                              {own && <span>{chatMessage.read_at ? "· Read" : "· Sent"}</span>}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <form onSubmit={sendChatMessage} style={{ display: "flex", gap: "8px", alignItems: "flex-end" }}>
+                      <textarea
+                        value={messageDraft}
+                        onChange={event => setMessageDraft(event.target.value)}
+                        placeholder="Write a message..."
+                        rows="2"
+                        maxLength="4000"
+                        required
+                        aria-label="Write a message"
+                        style={{ flex: 1, minWidth: 0, resize: "vertical" }}
+                      />
+                      <button
+                        className="primary-button"
+                        type="submit"
+                        disabled={sendingMessage || !messageDraft.trim()}
+                      >
+                        {sendingMessage ? "Sending..." : "Send"}
+                      </button>
+                    </form>
+                  </>
+                ) : (
+                  <div style={{
+                    flex: 1, display: "grid", placeItems: "center",
+                    textAlign: "center", opacity: 0.72, padding: "20px"
+                  }}>
+                    <div>
+                      <div style={{ fontSize: "2.2rem", marginBottom: "8px" }}>♡</div>
+                      <strong>Choose a conversation</strong>
+                      <p style={{ fontSize: "0.85rem", lineHeight: 1.5 }}>
+                        Select one of your matches to view messages and chat in real time.
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </section>
 
