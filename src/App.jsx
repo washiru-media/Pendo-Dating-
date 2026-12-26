@@ -70,6 +70,12 @@ export default function App() {
   const incomingTypingTimeoutRef = useRef(null);
   const lastTypingBroadcastRef = useRef(0);
 
+  // Notifications state
+  const [notifications, setNotifications] = useState([]);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationsError, setNotificationsError] = useState("");
+
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -120,6 +126,36 @@ export default function App() {
       setSelectedConversation(null);
       setChatMessages([]);
     }
+  }, [session?.user?.id]);
+
+  // Load this member's notifications and keep the list synchronized in real time.
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId || !supabase) {
+      setNotifications([]);
+      setNotificationsOpen(false);
+      return;
+    }
+
+    loadNotifications(userId);
+
+    const channel = supabase
+      .channel(`pendo-notifications-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "notifications",
+          filter: `user_id=eq.${userId}`
+        },
+        () => loadNotifications(userId)
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [session?.user?.id]);
 
   // Track connected members with Supabase Realtime Presence.
@@ -401,6 +437,85 @@ export default function App() {
     } finally {
       setLikingMemberIds(previous => previous.filter(id => id !== memberId));
     }
+  }
+
+  async function loadNotifications(userId = session?.user?.id) {
+    if (!userId || !supabase) return;
+
+    setNotificationsLoading(true);
+    setNotificationsError("");
+
+    try {
+      const { data, error: notificationError } = await supabase
+        .from("notifications")
+        .select("id, user_id, actor_id, type, title, body, data, is_read, created_at")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false })
+        .limit(40);
+
+      if (notificationError) throw notificationError;
+
+      const rows = data || [];
+      const actorIds = [...new Set(rows.map(item => item.actor_id).filter(Boolean))];
+      let actorMap = new Map();
+
+      if (actorIds.length) {
+        const { data: actors, error: actorsError } = await supabase
+          .from("profiles")
+          .select("id, display_name")
+          .in("id", actorIds);
+
+        if (actorsError) throw actorsError;
+        actorMap = new Map((actors || []).map(actor => [actor.id, actor.display_name]));
+      }
+
+      setNotifications(rows.map(item => ({
+        ...item,
+        actorName: actorMap.get(item.actor_id) || "A Pendo member"
+      })));
+    } catch (err) {
+      setNotificationsError(err.message || "Notifications could not be loaded.");
+    } finally {
+      setNotificationsLoading(false);
+    }
+  }
+
+  async function markNotificationRead(notificationId) {
+    const userId = session?.user?.id;
+    if (!userId || !notificationId) return;
+
+    const { error: updateError } = await supabase
+      .from("notifications")
+      .update({ is_read: true })
+      .eq("id", notificationId)
+      .eq("user_id", userId);
+
+    if (updateError) {
+      setNotificationsError(updateError.message || "Could not update notification.");
+      return;
+    }
+
+    setNotifications(previous => previous.map(item =>
+      item.id === notificationId ? { ...item, is_read: true } : item
+    ));
+  }
+
+  async function markAllNotificationsRead() {
+    const userId = session?.user?.id;
+    if (!userId) return;
+
+    const { error: updateError } = await supabase
+      .from("notifications")
+      .update({ is_read: true })
+      .eq("user_id", userId)
+      .eq("is_read", false);
+
+    if (updateError) {
+      setNotificationsError(updateError.message || "Could not mark notifications as read.");
+      return;
+    }
+
+    setNotifications(previous => previous.map(item => ({ ...item, is_read: true })));
   }
 
   async function loadConversations(userId = session?.user?.id) {
@@ -925,6 +1040,114 @@ export default function App() {
           <div className="eyebrow">YOUR PENDO PROFILE</div>
           <h1>Hello, {profile?.display_name || session.user.email}</h1>
           <p className="subtitle">Let's help people discover the real you.</p>
+
+          <section
+            aria-label="Notifications"
+            style={{
+              margin: "20px 0",
+              padding: "16px",
+              border: "1px solid rgba(190, 150, 105, 0.3)",
+              borderRadius: "16px",
+              background: "rgba(255,255,255,0.04)"
+            }}
+          >
+            <div style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "10px"
+            }}>
+              <button
+                type="button"
+                className="logout-button"
+                onClick={() => setNotificationsOpen(open => !open)}
+                aria-expanded={notificationsOpen}
+              >
+                ♡ Notifications
+                {notifications.some(item => !item.is_read) && (
+                  <span style={{
+                    display: "inline-block",
+                    marginLeft: "8px",
+                    minWidth: "20px",
+                    padding: "2px 6px",
+                    borderRadius: "20px",
+                    background: "#9f354f",
+                    color: "#fff",
+                    fontSize: "12px",
+                    fontWeight: 700
+                  }}>
+                    {notifications.filter(item => !item.is_read).length}
+                  </span>
+                )}
+              </button>
+
+              {notificationsOpen && notifications.some(item => !item.is_read) && (
+                <button
+                  type="button"
+                  className="logout-button"
+                  onClick={markAllNotificationsRead}
+                >
+                  Mark all as read
+                </button>
+              )}
+            </div>
+
+            {notificationsOpen && (
+              <div style={{ marginTop: "14px" }}>
+                {notificationsLoading && (
+                  <p className="subtitle">Loading notifications...</p>
+                )}
+                {notificationsError && (
+                  <p className="error-message">{notificationsError}</p>
+                )}
+                {!notificationsLoading && notifications.length === 0 && !notificationsError && (
+                  <p className="subtitle">You are all caught up. New likes, matches and messages will appear here.</p>
+                )}
+                <div style={{ display: "grid", gap: "9px" }}>
+                  {notifications.map(item => (
+                    <article
+                      key={item.id}
+                      style={{
+                        padding: "12px",
+                        borderRadius: "12px",
+                        border: "1px solid rgba(190, 150, 105, 0.2)",
+                        background: item.is_read
+                          ? "rgba(255,255,255,0.025)"
+                          : "rgba(159,53,79,0.14)"
+                      }}
+                    >
+                      <div style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "flex-start",
+                        gap: "12px"
+                      }}>
+                        <div style={{ minWidth: 0 }}>
+                          <strong>{item.title}</strong>
+                          <p style={{ margin: "5px 0", overflowWrap: "anywhere" }}>
+                            {item.actorName}{item.body ? ` · ${item.body}` : ""}
+                          </p>
+                          <small style={{ opacity: 0.7 }}>
+                            {new Date(item.created_at).toLocaleString()}
+                          </small>
+                        </div>
+                        {!item.is_read && (
+                          <button
+                            type="button"
+                            className="logout-button"
+                            onClick={() => markNotificationRead(item.id)}
+                          >
+                            Mark read
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
 
           <section
             aria-label="Member discovery"
