@@ -59,11 +59,13 @@ export default function App() {
     interest: ""
   });
   const [likingMemberIds, setLikingMemberIds] = useState([]);
+  const [passedMemberIds, setPassedMemberIds] = useState([]);
 
   // Messaging state
   const [conversations, setConversations] = useState([]);
   const [conversationsLoading, setConversationsLoading] = useState(false);
   const [selectedConversation, setSelectedConversation] = useState(null);
+  const [inboxOpen, setInboxOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messageDraft, setMessageDraft] = useState("");
@@ -730,6 +732,7 @@ export default function App() {
     setDiscoveryLoading(true);
     setDiscoveryError("");
     setDiscoveryMode(mode);
+    setPassedMemberIds([]);
 
     const { data, error } = await supabase.rpc("pendo_discover_members", {
       p_gender: discoveryFilters.gender || null,
@@ -994,6 +997,7 @@ export default function App() {
   }
 
   async function openConversation(conversation) {
+    setInboxOpen(true);
     setOtherMemberTyping(false);
     setMessageDraft("");
     setSelectedConversation(conversation);
@@ -1450,6 +1454,16 @@ export default function App() {
         .profile-card section[aria-label="Member discovery"] article h3 { font-size:1.13rem !important; margin-top:12px !important; }
         .profile-card section[aria-label="Member discovery"] article button { min-height:43px; }
         .profile-card section[aria-label="Messaging"] { scroll-margin-top:90px; }
+        .member-nav-actions { display:flex; align-items:center; gap:9px; }
+        .member-nav-icon { position:relative; display:grid; place-items:center; width:42px; height:42px; border:1px solid rgba(255,255,255,.13) !important; border-radius:14px; color:#fff !important; background:rgba(255,255,255,.065) !important; font-size:1.3rem; cursor:pointer; transition:transform .2s ease,background .2s ease,border-color .2s ease; }
+        .member-nav-icon:hover { transform:translateY(-2px); background:rgba(240,68,112,.18) !important; border-color:rgba(240,68,112,.5) !important; }
+        .member-nav-icon i { position:absolute; top:-5px; right:-5px; min-width:18px; height:18px; padding:0 4px; display:grid; place-items:center; border-radius:20px; background:#f04470; color:#fff; font-size:.65rem; font-style:normal; font-weight:800; border:2px solid #180e16; }
+        .inbox-backdrop { position:fixed; inset:0; z-index:1100; display:flex; align-items:center; justify-content:center; padding:18px; background:rgba(5,3,7,.78); backdrop-filter:blur(12px); animation:pendoFade .2s ease both; }
+        .inbox-dialog { width:min(100%,1080px); max-height:92vh; overflow:auto; padding:clamp(14px,2.5vw,24px); border:1px solid rgba(255,255,255,.14); border-radius:24px; background:linear-gradient(145deg,#281522,#100b12 78%); box-shadow:0 30px 100px rgba(0,0,0,.65); animation:pendoModalIn .28s cubic-bezier(.2,.8,.2,1) both; }
+        .inbox-dialog-header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
+        .inbox-dialog-header h2 { margin:3px 0; }
+        #pendo-notifications { scroll-margin-top:90px; }
+        @media(max-width:700px) { .member-nav-actions { gap:6px; } .member-nav-icon { width:38px; height:38px; border-radius:12px; } .inbox-backdrop { padding:0; align-items:flex-end; } .inbox-dialog { width:100%; max-height:94vh; border-radius:24px 24px 0 0; padding:16px 12px max(18px,env(safe-area-inset-bottom)); } }
         .profile-summary-card { display:flex; align-items:center; gap:22px; margin:24px 0 !important; padding:22px !important; border:1px solid rgba(255,255,255,.10); border-radius:22px; background:linear-gradient(135deg,rgba(255,255,255,.06),rgba(255,255,255,.02)); box-shadow:0 16px 44px rgba(0,0,0,.18); animation:pendoRise .5s ease both; }
         .profile-summary-photo-wrap { position:relative; flex:0 0 auto; width:116px; height:116px; }
         .profile-summary-photo { width:116px; height:116px; display:block; object-fit:cover; border-radius:50%; border:3px solid #d7ad78; box-shadow:0 8px 26px rgba(0,0,0,.3); }
@@ -1501,7 +1515,25 @@ export default function App() {
       `}</style>
       <nav className="navbar">
         <a className="brand" href="/">Pendo<span>Dating</span></a>
-        <span className="nav-tagline">Meaningful connections. Worldwide.</span>
+        {session ? (
+          <div className="member-nav-actions" aria-label="Member shortcuts">
+            <button type="button" className="member-nav-icon" aria-label="Open notifications"
+              title="Notifications" onClick={() => {
+                setNotificationsOpen(true);
+                window.setTimeout(() => document.getElementById("pendo-notifications")?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
+              }}>
+              <span aria-hidden="true">🔔</span>
+              {notifications.some(item => !item.is_read) && <i>{notifications.filter(item => !item.is_read).length}</i>}
+            </button>
+            <button type="button" className="member-nav-icon" aria-label="Open inbox" title="Messages / Inbox"
+              onClick={() => { setInboxOpen(true); loadConversations(); }}>
+              <span aria-hidden="true">✉</span>
+              {conversations.some(item => item.unreadCount > 0) && <i>{conversations.reduce((sum, item) => sum + (item.unreadCount || 0), 0)}</i>}
+            </button>
+            <button type="button" className="member-nav-icon profile-shortcut" aria-label="Go to your profile"
+              title="Your profile" onClick={() => document.getElementById("pendo-profile-summary")?.scrollIntoView({ behavior: "smooth", block: "start" })}>👤</button>
+          </div>
+        ) : <span className="nav-tagline">Meaningful connections. Worldwide.</span>}
       </nav>
 
       {session && runtimeSettings?.maintenance_mode === true && adminCheck !== "admin" && adminCheck !== "checking" ? (
@@ -1575,6 +1607,80 @@ export default function App() {
           <div className="eyebrow">YOUR PENDO PROFILE</div>
           <h1>Hello, {profile?.display_name || session.user.email}</h1>
           <p className="subtitle">Let's help people discover the real you.</p>
+
+          <section id="pendo-profile-summary" aria-label="Your profile summary" className="profile-summary-card">
+            <div className="profile-summary-photo-wrap">
+              {currentPhoto ? (
+                <img src={currentPhoto} alt="Your profile" className="profile-summary-photo" />
+              ) : (
+                <div className="profile-summary-photo profile-summary-placeholder" aria-label="No profile photo">♡</div>
+              )}
+              <button type="button" className="profile-photo-edit-button"
+                onClick={openProfileEditor}
+                aria-label="Edit profile and profile photo" title="Edit profile">✎</button>
+            </div>
+            <div className="profile-summary-copy">
+              <div className="eyebrow">YOUR PROFILE</div>
+              <h2>{profile?.display_name || "Complete your profile"}</h2>
+              <p>{profile?.bio || "Add a little about yourself so people can get to know you."}</p>
+              <div className="profile-summary-meta">{[profile?.city, profile?.country].filter(Boolean).join(", ") || "Add your location"}</div>
+              <button type="button" className="profile-summary-edit-link"
+                onClick={openProfileEditor}>
+                <span aria-hidden="true">✎</span> Edit profile
+              </button>
+            </div>
+          </section>
+
+          {editProfileOpen && (
+            <div className="profile-editor-backdrop" role="presentation"
+              onMouseDown={event => { if (event.target === event.currentTarget && !loading && !photoLoading) setEditProfileOpen(false); }}>
+              <section className="profile-editor-modal" role="dialog" aria-modal="true" aria-labelledby="profile-editor-title">
+                <div className="profile-editor-header">
+                  <div><div className="eyebrow">MAKE IT YOURS</div><h2 id="profile-editor-title">Edit your profile</h2>
+                    <p>Update your photo and the details people see.</p></div>
+                  <button type="button" className="profile-editor-close" onClick={() => setEditProfileOpen(false)}
+                    disabled={loading || photoLoading} aria-label="Close profile editor">×</button>
+                </div>
+                <section aria-label="Profile photo editor" className="profile-photo-editor-panel">
+                  {currentPhoto ? <img src={currentPhoto} alt="Your profile" className="profile-photo-editor-preview" />
+                    : <div className="profile-photo-editor-preview profile-summary-placeholder">♡</div>}
+                  <div className="profile-photo-editor-controls">
+                    <strong>Your profile photo</strong><p>JPG, PNG or WEBP, maximum 5 MB.</p>
+                    <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handlePhotoSelection}
+                      disabled={photoLoading} aria-label="Choose a profile photo" />
+                    {photoFile && <button className="primary-button" type="button" onClick={uploadProfilePhoto} disabled={photoLoading}>
+                      {photoLoading ? "Uploading..." : "Upload photo"}</button>}
+                    {profile?.avatar_path && !photoFile && <button className="logout-button" type="button"
+                      onClick={removeProfilePhoto} disabled={photoLoading}>{photoLoading ? "Please wait..." : "Remove photo"}</button>}
+                  </div>
+                </section>
+                <form className="profile-editor-form" onSubmit={saveProfile}>
+                  <div className="profile-editor-fields">
+                    <label>Display name</label>
+                    <input name="name" value={form.name || profile?.display_name || ""} onChange={updateField} required />
+                    <label>Gender</label>
+                    <select name="gender" value={form.gender || profile?.gender || ""} onChange={updateField}>
+                      <option value="">Select gender</option><option value="Woman">Woman</option><option value="Man">Man</option>
+                      <option value="Non-binary">Non-binary</option><option value="Prefer not to say">Prefer not to say</option>
+                    </select>
+                    <label>Country</label><input name="country" value={form.country || profile?.country || ""} onChange={updateField} placeholder="Your country" />
+                    <label>City</label><input name="city" value={form.city || profile?.city || ""} onChange={updateField} placeholder="Your city" />
+                    <label>About me</label><textarea name="bio" value={form.bio || profile?.bio || ""} onChange={updateField}
+                      placeholder="Tell people a little about yourself..." rows="4" />
+                    <label>Interests</label><input name="interests" value={form.interests || (profile?.interests || []).join(", ")}
+                      onChange={updateField} placeholder="Travel, music, business, nature..." />
+                  </div>
+                  <div className="profile-editor-actions">
+                    <button className="logout-button" type="button" onClick={() => setEditProfileOpen(false)} disabled={loading || photoLoading}>Cancel</button>
+                    <button className="primary-button" type="submit" disabled={loading || photoLoading}>{loading ? "Saving..." : "Save changes"}</button>
+                  </div>
+                </form>
+                {error && <p className="error-message">{error}</p>}
+                {message && <p className="success-message">{message}</p>}
+              </section>
+            </div>
+          )}
+
 
           {adminCheck === "admin" && adminStats && (
             <section
@@ -2099,6 +2205,7 @@ export default function App() {
           )}
 
           <section
+            id="pendo-notifications"
             aria-label="Notifications"
             style={{
               margin: "20px 0",
@@ -2295,6 +2402,55 @@ export default function App() {
               {discoveryLoading ? "Searching..." : "Apply filters"}
             </button>
 
+            {discoveryMode === "discover" && (
+              <div style={{ marginTop: "24px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", marginBottom: "12px" }}>
+                  <div><div className="eyebrow">LIVE ON PENDO</div><h3 style={{ margin: "4px 0", fontSize: "1.08rem" }}>Recently Active</h3></div>
+                  <span style={{ color: "#42c982", fontSize: ".76rem", fontWeight: 700 }}>● Online now</span>
+                </div>
+                {members.some(member => onlineMemberIds.includes(member.member_id)) ? (
+                  <div style={{ display: "flex", gap: "12px", overflowX: "auto", padding: "3px 2px 12px", scrollSnapType: "x mandatory" }}>
+                    {members.filter(member => onlineMemberIds.includes(member.member_id)).slice(0, 12).map(member => {
+                      const photo = getProfilePhotoUrl(member.avatar_path);
+                      return <article key={`active-${member.member_id}`} style={{ flex: "0 0 112px", textAlign: "center", scrollSnapAlign: "start", padding: "10px 8px", borderRadius: "15px", border: "1px solid rgba(240,68,112,.22)", background: "rgba(240,68,112,.055)" }}>
+                        {photo ? <img src={photo} alt="" loading="lazy" style={{ width: "68px", height: "68px", borderRadius: "50%", objectFit: "cover", border: "2px solid #f04470" }} /> : <div style={{ width: "68px", height: "68px", borderRadius: "50%", margin: "0 auto", display: "grid", placeItems: "center", background: "rgba(240,68,112,.15)", fontSize: "1.5rem" }}>♡</div>}
+                        <strong style={{ display: "block", marginTop: "7px", fontSize: ".8rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{member.display_name || "Pendo member"}</strong>
+                        <small style={{ color: "#42c982", fontSize: ".68rem" }}>● Online</small>
+                      </article>;
+                    })}
+                  </div>
+                ) : <p className="subtitle" style={{ fontSize: ".84rem" }}>No one in your current results is online right now. Check back soon.</p>}
+              </div>
+            )}
+
+            {discoveryMode === "discover" && members.some(member => !passedMemberIds.includes(member.member_id)) && (() => {
+              const featuredMember = members.find(member => !passedMemberIds.includes(member.member_id));
+              const featuredPhoto = getProfilePhotoUrl(featuredMember?.avatar_path);
+              return (
+                <div style={{ marginTop: "22px" }}>
+                  <div className="eyebrow">YOUR NEXT CONNECTION</div>
+                  <h3 style={{ margin: "4px 0 12px", fontSize: "1.08rem" }}>Featured profile</h3>
+                  <article style={{ position: "relative", overflow: "hidden", borderRadius: "22px", minHeight: "390px", border: "1px solid rgba(240,68,112,.32)", background: "linear-gradient(145deg,#2b1724,#100b12)", boxShadow: "0 20px 48px rgba(0,0,0,.3)", animation: "pendoCardIn .35s ease both" }}>
+                    {featuredPhoto ? <img src={featuredPhoto} alt={`${featuredMember.display_name}'s profile`} loading="lazy" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} /> : <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", fontSize: "5rem", background: "radial-gradient(circle at 50% 35%,rgba(240,68,112,.25),transparent 55%)" }}>♡</div>}
+                    <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg,rgba(0,0,0,.02) 25%,rgba(0,0,0,.88) 100%)" }} />
+                    <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "22px", color: "#fff" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "7px", flexWrap: "wrap", marginBottom: "7px" }}>
+                        {onlineMemberIds.includes(featuredMember.member_id) && <span style={{ padding: "4px 8px", borderRadius: "20px", background: "rgba(66,201,130,.2)", color: "#8cf0b5", fontSize: ".72rem", fontWeight: 800 }}>● ONLINE NOW</span>}
+                        {featuredMember.has_liked_you && <span style={{ padding: "4px 8px", borderRadius: "20px", background: "rgba(240,68,112,.25)", color: "#ffd5e1", fontSize: ".72rem", fontWeight: 800 }}>LIKES YOU</span>}
+                      </div>
+                      <h3 style={{ margin: "0 0 5px", fontSize: "1.65rem", color: "#fff" }}>{featuredMember.display_name}{featuredMember.age ? `, ${featuredMember.age}` : ""}</h3>
+                      <p style={{ margin: "0 0 8px", color: "rgba(255,255,255,.82)" }}>{[featuredMember.city, featuredMember.country].filter(Boolean).join(", ") || "Location not provided"}</p>
+                      {featuredMember.bio && <p style={{ margin: "0 0 13px", color: "rgba(255,255,255,.9)", lineHeight: 1.45, maxWidth: "650px" }}>{featuredMember.bio}</p>}
+                      <div style={{ display: "flex", justifyContent: "center", gap: "12px", flexWrap: "wrap" }}>
+                        <button type="button" className="logout-button" onClick={() => setPassedMemberIds(previous => [...previous, featuredMember.member_id])} style={{ minWidth: "118px", borderRadius: "30px" }}>✕ Pass</button>
+                        <button type="button" className="primary-button" onClick={() => toggleLike(featuredMember)} disabled={likingMemberIds.includes(featuredMember.member_id)} style={{ minWidth: "150px", borderRadius: "30px" }}>{likingMemberIds.includes(featuredMember.member_id) ? "Please wait..." : featuredMember.has_liked_them ? "♥ Liked" : "♥ Like"}</button>
+                      </div>
+                    </div>
+                  </article>
+                </div>
+              );
+            })()}
+
             {discoveryError && (
               <p className="error-message" role="alert" style={{ marginTop: "14px" }}>
                 Discovery error: {discoveryError}
@@ -2309,6 +2465,12 @@ export default function App() {
               </p>
             )}
 
+            {members.length > 0 && (
+              <div style={{ marginTop: "22px", marginBottom: "-7px" }}>
+                <div className="eyebrow">CURATED DISCOVERY</div>
+                <h3 style={{ margin: "4px 0", fontSize: "1.08rem" }}>{discoveryMode === "likes" ? "People interested in you" : "Recommended for you"}</h3>
+              </div>
+            )}
             <div style={{
               display: "grid",
               gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
@@ -2405,7 +2567,14 @@ export default function App() {
             </div>
           </section>
 
-          <section
+          {inboxOpen && (
+            <div className="inbox-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setInboxOpen(false); }}>
+              <div className="inbox-dialog" role="dialog" aria-modal="true" aria-labelledby="pendo-inbox-title">
+                <div className="inbox-dialog-header">
+                  <div><div className="eyebrow">YOUR CONNECTIONS</div><h2 id="pendo-inbox-title">Messages & Inbox</h2><p className="subtitle" style={{margin:0}}>Choose a conversation and chat privately.</p></div>
+                  <button type="button" className="profile-editor-close" onClick={() => setInboxOpen(false)} aria-label="Close inbox">×</button>
+                </div>
+                <section
             aria-label="Messages and conversations"
             style={{
               margin: "24px 0",
@@ -2701,76 +2870,7 @@ export default function App() {
             </div>
           </section>
 
-          <section aria-label="Your profile summary" className="profile-summary-card">
-            <div className="profile-summary-photo-wrap">
-              {currentPhoto ? (
-                <img src={currentPhoto} alt="Your profile" className="profile-summary-photo" />
-              ) : (
-                <div className="profile-summary-photo profile-summary-placeholder" aria-label="No profile photo">♡</div>
-              )}
-              <button type="button" className="profile-photo-edit-button"
-                onClick={openProfileEditor}
-                aria-label="Edit profile and profile photo" title="Edit profile">✎</button>
-            </div>
-            <div className="profile-summary-copy">
-              <div className="eyebrow">YOUR PROFILE</div>
-              <h2>{profile?.display_name || "Complete your profile"}</h2>
-              <p>{profile?.bio || "Add a little about yourself so people can get to know you."}</p>
-              <div className="profile-summary-meta">{[profile?.city, profile?.country].filter(Boolean).join(", ") || "Add your location"}</div>
-              <button type="button" className="profile-summary-edit-link"
-                onClick={openProfileEditor}>
-                <span aria-hidden="true">✎</span> Edit profile
-              </button>
-            </div>
-          </section>
-
-          {editProfileOpen && (
-            <div className="profile-editor-backdrop" role="presentation"
-              onMouseDown={event => { if (event.target === event.currentTarget && !loading && !photoLoading) setEditProfileOpen(false); }}>
-              <section className="profile-editor-modal" role="dialog" aria-modal="true" aria-labelledby="profile-editor-title">
-                <div className="profile-editor-header">
-                  <div><div className="eyebrow">MAKE IT YOURS</div><h2 id="profile-editor-title">Edit your profile</h2>
-                    <p>Update your photo and the details people see.</p></div>
-                  <button type="button" className="profile-editor-close" onClick={() => setEditProfileOpen(false)}
-                    disabled={loading || photoLoading} aria-label="Close profile editor">×</button>
-                </div>
-                <section aria-label="Profile photo editor" className="profile-photo-editor-panel">
-                  {currentPhoto ? <img src={currentPhoto} alt="Your profile" className="profile-photo-editor-preview" />
-                    : <div className="profile-photo-editor-preview profile-summary-placeholder">♡</div>}
-                  <div className="profile-photo-editor-controls">
-                    <strong>Your profile photo</strong><p>JPG, PNG or WEBP, maximum 5 MB.</p>
-                    <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handlePhotoSelection}
-                      disabled={photoLoading} aria-label="Choose a profile photo" />
-                    {photoFile && <button className="primary-button" type="button" onClick={uploadProfilePhoto} disabled={photoLoading}>
-                      {photoLoading ? "Uploading..." : "Upload photo"}</button>}
-                    {profile?.avatar_path && !photoFile && <button className="logout-button" type="button"
-                      onClick={removeProfilePhoto} disabled={photoLoading}>{photoLoading ? "Please wait..." : "Remove photo"}</button>}
-                  </div>
-                </section>
-                <form className="profile-editor-form" onSubmit={saveProfile}>
-                  <div className="profile-editor-fields">
-                    <label>Display name</label>
-                    <input name="name" value={form.name || profile?.display_name || ""} onChange={updateField} required />
-                    <label>Gender</label>
-                    <select name="gender" value={form.gender || profile?.gender || ""} onChange={updateField}>
-                      <option value="">Select gender</option><option value="Woman">Woman</option><option value="Man">Man</option>
-                      <option value="Non-binary">Non-binary</option><option value="Prefer not to say">Prefer not to say</option>
-                    </select>
-                    <label>Country</label><input name="country" value={form.country || profile?.country || ""} onChange={updateField} placeholder="Your country" />
-                    <label>City</label><input name="city" value={form.city || profile?.city || ""} onChange={updateField} placeholder="Your city" />
-                    <label>About me</label><textarea name="bio" value={form.bio || profile?.bio || ""} onChange={updateField}
-                      placeholder="Tell people a little about yourself..." rows="4" />
-                    <label>Interests</label><input name="interests" value={form.interests || (profile?.interests || []).join(", ")}
-                      onChange={updateField} placeholder="Travel, music, business, nature..." />
-                  </div>
-                  <div className="profile-editor-actions">
-                    <button className="logout-button" type="button" onClick={() => setEditProfileOpen(false)} disabled={loading || photoLoading}>Cancel</button>
-                    <button className="primary-button" type="submit" disabled={loading || photoLoading}>{loading ? "Saving..." : "Save changes"}</button>
-                  </div>
-                </form>
-                {error && <p className="error-message">{error}</p>}
-                {message && <p className="success-message">{message}</p>}
-              </section>
+              </div>
             </div>
           )}
 
