@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { supabase, supabaseConfigured } from "./lib/supabase";
 
 const PHOTO_BUCKET = "profile-photos";
@@ -64,6 +64,11 @@ export default function App() {
   const [sendingMessage, setSendingMessage] = useState(false);
   const [messagingError, setMessagingError] = useState("");
   const [onlineMemberIds, setOnlineMemberIds] = useState([]);
+  const [otherMemberTyping, setOtherMemberTyping] = useState(false);
+  const typingChannelRef = useRef(null);
+  const typingTimeoutRef = useRef(null);
+  const incomingTypingTimeoutRef = useRef(null);
+  const lastTypingBroadcastRef = useRef(0);
 
   const [form, setForm] = useState({
     name: "",
@@ -186,6 +191,105 @@ export default function App() {
       setOnlineMemberIds(previous => previous.filter(id => id !== userId));
     };
   }, [session?.user?.id]);
+
+  // Broadcast typing state privately within the selected conversation.
+  useEffect(() => {
+    const userId = session?.user?.id;
+    const conversationId = selectedConversation?.id;
+
+    if (!userId || !conversationId || !supabase) {
+      typingChannelRef.current = null;
+      setOtherMemberTyping(false);
+      return;
+    }
+
+    let active = true;
+    const typingChannel = supabase
+      .channel(`pendo-typing-${conversationId}`, {
+        config: { broadcast: { self: false } }
+      })
+      .on("broadcast", { event: "typing" }, ({ payload }) => {
+        if (!active || !payload || payload.user_id === userId) return;
+
+        setOtherMemberTyping(Boolean(payload.is_typing));
+
+        if (payload.is_typing) {
+          if (incomingTypingTimeoutRef.current) {
+            window.clearTimeout(incomingTypingTimeoutRef.current);
+          }
+
+          incomingTypingTimeoutRef.current = window.setTimeout(() => {
+            if (active) setOtherMemberTyping(false);
+          }, 4000);
+        }
+      })
+      .subscribe();
+
+    typingChannelRef.current = typingChannel;
+
+    return () => {
+      active = false;
+      if (incomingTypingTimeoutRef.current) {
+        window.clearTimeout(incomingTypingTimeoutRef.current);
+        incomingTypingTimeoutRef.current = null;
+      }
+      if (typingTimeoutRef.current) {
+        window.clearTimeout(typingTimeoutRef.current);
+        typingTimeoutRef.current = null;
+      }
+      typingChannelRef.current = null;
+      setOtherMemberTyping(false);
+      supabase.removeChannel(typingChannel);
+    };
+  }, [session?.user?.id, selectedConversation?.id]);
+
+  async function broadcastTyping(isTyping) {
+    const channel = typingChannelRef.current;
+    const userId = session?.user?.id;
+
+    if (!channel || !userId || channel.state !== "joined") return;
+
+    const now = Date.now();
+    if (isTyping && now - lastTypingBroadcastRef.current < 1200) return;
+
+    if (isTyping) lastTypingBroadcastRef.current = now;
+
+    try {
+      await channel.send({
+        type: "broadcast",
+        event: "typing",
+        payload: {
+          user_id: userId,
+          is_typing: isTyping
+        }
+      });
+    } catch (broadcastError) {
+      console.warn("Pendo typing indicator broadcast failed:", broadcastError);
+    }
+  }
+
+  function handleMessageDraftChange(value) {
+    setMessageDraft(value);
+
+    if (!value.trim()) {
+      if (typingTimeoutRef.current) {
+        window.clearTimeout(typingTimeoutRef.current);
+        typingTimeoutRef.current = null;
+      }
+      broadcastTyping(false);
+      return;
+    }
+
+    broadcastTyping(true);
+
+    if (typingTimeoutRef.current) {
+      window.clearTimeout(typingTimeoutRef.current);
+    }
+
+    typingTimeoutRef.current = window.setTimeout(() => {
+      broadcastTyping(false);
+    }, 1600);
+  }
 
   // Subscribe to new messages in the currently open conversation.
   useEffect(() => {
@@ -415,6 +519,8 @@ export default function App() {
   }
 
   async function openConversation(conversation) {
+    setOtherMemberTyping(false);
+    setMessageDraft("");
     setSelectedConversation(conversation);
     setChatMessages([]);
     await loadMessages(conversation);
@@ -430,6 +536,11 @@ export default function App() {
 
     setSendingMessage(true);
     setMessagingError("");
+    if (typingTimeoutRef.current) {
+      window.clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = null;
+    }
+    broadcastTyping(false);
 
     try {
       const { error: sendError } = await supabase
@@ -1202,6 +1313,21 @@ export default function App() {
                       </div>
                     </div>
 
+                    {otherMemberTyping && (
+                      <div
+                        role="status"
+                        aria-live="polite"
+                        style={{
+                          padding: "7px 10px",
+                          color: "#c9a46a",
+                          fontSize: "0.8rem",
+                          fontStyle: "italic"
+                        }}
+                      >
+                        {selectedConversation.otherMember?.display_name || "Your match"} is typing…
+                      </div>
+                    )}
+
                     <div
                       aria-live="polite"
                       style={{
@@ -1253,7 +1379,14 @@ export default function App() {
                     <form onSubmit={sendChatMessage} style={{ display: "flex", gap: "8px", alignItems: "flex-end" }}>
                       <textarea
                         value={messageDraft}
-                        onChange={event => setMessageDraft(event.target.value)}
+                        onChange={event => handleMessageDraftChange(event.target.value)}
+                        onBlur={() => {
+                          if (typingTimeoutRef.current) {
+                            window.clearTimeout(typingTimeoutRef.current);
+                            typingTimeoutRef.current = null;
+                          }
+                          broadcastTyping(false);
+                        }}
                         placeholder="Write a message..."
                         rows="2"
                         maxLength="4000"
