@@ -75,6 +75,9 @@ export default function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [notificationsError, setNotificationsError] = useState("");
+  // Administrator dashboard state
+  const [adminStats, setAdminStats] = useState(null);
+  const [adminCheck, setAdminCheck] = useState("checking");
 
   const [form, setForm] = useState({
     name: "",
@@ -109,6 +112,41 @@ export default function App() {
 
     return () => listener.subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    async function checkAdminAccess() {
+      if (!session?.user?.id) {
+        setAdminStats(null);
+        setAdminCheck("signed-out");
+        return;
+      }
+
+      setAdminCheck("checking");
+
+      const { data, error: rpcError } = await supabase.rpc(
+        "pendo_admin_dashboard_stats"
+      );
+
+      if (!active) return;
+
+      if (rpcError) {
+        setAdminStats(null);
+        setAdminCheck("denied");
+        return;
+      }
+
+      setAdminStats(data);
+      setAdminCheck("admin");
+    }
+
+    checkAdminAccess();
+
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id]);
 
   useEffect(() => {
     return () => {
@@ -1040,6 +1078,67 @@ export default function App() {
           <div className="eyebrow">YOUR PENDO PROFILE</div>
           <h1>Hello, {profile?.display_name || session.user.email}</h1>
           <p className="subtitle">Let's help people discover the real you.</p>
+
+          {adminCheck === "admin" && adminStats && (
+            <section
+              aria-label="Administrator dashboard"
+              style={{
+                margin: "20px 0",
+                padding: "18px",
+                border: "1px solid rgba(190, 150, 105, 0.45)",
+                borderRadius: "16px",
+                background: "rgba(190, 150, 105, 0.08)"
+              }}
+            >
+              <div className="eyebrow">PENDO ADMINISTRATION</div>
+              <h2 style={{ marginTop: "8px" }}>
+                Admin dashboard access confirmed
+              </h2>
+              <p className="subtitle">
+                Your administrator session is verified. Platform overview:
+              </p>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(125px, 1fr))",
+                  gap: "10px"
+                }}
+              >
+                {[
+                  ["Total members", adminStats.total_members],
+                  ["Active members", adminStats.active_members],
+                  ["New today", adminStats.new_members_today],
+                  ["Matches", adminStats.total_matches],
+                  ["Conversations", adminStats.total_conversations],
+                  ["Messages", adminStats.total_messages],
+                  ["Pending reports", adminStats.pending_reports]
+                ].map(([label, value]) => (
+                  <div
+                    key={label}
+                    style={{
+                      padding: "12px",
+                      borderRadius: "12px",
+                      background: "rgba(255,255,255,0.06)"
+                    }}
+                  >
+                    <div style={{ fontSize: "12px", opacity: 0.75 }}>
+                      {label}
+                    </div>
+                    <strong
+                      style={{
+                        display: "block",
+                        fontSize: "23px",
+                        marginTop: "5px"
+                      }}
+                    >
+                      {Number(value ?? 0).toLocaleString()}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           <section
             aria-label="Notifications"
