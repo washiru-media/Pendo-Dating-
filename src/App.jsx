@@ -88,6 +88,16 @@ export default function App() {
   const [adminMemberActionId, setAdminMemberActionId] = useState(null);
   const ADMIN_MEMBERS_PAGE_SIZE = 20;
 
+  const [adminReports, setAdminReports] = useState([]);
+  const [adminReportStatus, setAdminReportStatus] = useState("all");
+  const [adminReportsLoading, setAdminReportsLoading] = useState(false);
+  const [adminReportsError, setAdminReportsError] = useState("");
+  const [adminReportsOffset, setAdminReportsOffset] = useState(0);
+  const [adminReportsHasMore, setAdminReportsHasMore] = useState(false);
+  const [adminReportDrafts, setAdminReportDrafts] = useState({});
+  const [adminReportActionId, setAdminReportActionId] = useState(null);
+  const ADMIN_REPORTS_PAGE_SIZE = 20;
+
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -217,6 +227,87 @@ export default function App() {
       active_members: Math.max(0, Number(current.active_members || 0) + (nextStatus ? 1 : -1))
     } : current);
   }
+
+  async function loadAdminReports({ offset = 0, append = false } = {}) {
+    if (adminCheck !== "admin") return;
+
+    setAdminReportsLoading(true);
+    setAdminReportsError("");
+
+    const { data, error } = await supabase.rpc("pendo_admin_list_reports", {
+      p_status: adminReportStatus,
+      p_limit: ADMIN_REPORTS_PAGE_SIZE + 1,
+      p_offset: offset
+    });
+
+    setAdminReportsLoading(false);
+
+    if (error) {
+      setAdminReportsError(error.message || "Could not load reports.");
+      return;
+    }
+
+    const rows = data || [];
+    setAdminReportsHasMore(rows.length > ADMIN_REPORTS_PAGE_SIZE);
+    const page = rows.slice(0, ADMIN_REPORTS_PAGE_SIZE);
+    setAdminReports(current => append ? [...current, ...page] : page);
+    setAdminReportsOffset(offset + page.length);
+
+    setAdminReportDrafts(current => {
+      const next = { ...current };
+      page.forEach(report => {
+        if (!next[report.id]) {
+          next[report.id] = {
+            status: report.status || "pending",
+            notes: report.review_notes || ""
+          };
+        }
+      });
+      return next;
+    });
+  }
+
+  async function saveAdminReportReview(report) {
+    const draft = adminReportDrafts[report.id] || {
+      status: report.status || "pending",
+      notes: report.review_notes || ""
+    };
+
+    if (!window.confirm(`Save this report as "${draft.status.replace("_", " ")}"?`)) {
+      return;
+    }
+
+    setAdminReportActionId(report.id);
+    setAdminReportsError("");
+
+    const { error } = await supabase.rpc("pendo_admin_review_report", {
+      p_report_id: report.id,
+      p_status: draft.status,
+      p_review_notes: draft.notes
+    });
+
+    setAdminReportActionId(null);
+
+    if (error) {
+      setAdminReportsError(error.message || "Could not save the report review.");
+      return;
+    }
+
+    await loadAdminReports({ offset: 0, append: false });
+    setAdminReportsOffset(0);
+  }
+
+  useEffect(() => {
+    if (adminCheck === "admin") {
+      setAdminReportsOffset(0);
+      setAdminReports([]);
+      setAdminReportDrafts({});
+      loadAdminReports({ offset: 0, append: false });
+    } else {
+      setAdminReports([]);
+      setAdminReportDrafts({});
+    }
+  }, [adminCheck, adminReportStatus]);
 
   useEffect(() => {
     if (adminCheck === "admin") {
@@ -1351,6 +1442,168 @@ export default function App() {
               )}
               <p className="subtitle" style={{ marginTop: "12px", fontSize: "0.78rem" }}>
                 Profile deactivation hides a member from active discovery. It does not disable their sign-in account.
+              </p>
+            </section>
+          )}
+
+          {adminCheck === "admin" && (
+            <section
+              aria-label="Reports and moderation"
+              style={{
+                margin: "20px 0",
+                padding: "18px",
+                border: "1px solid rgba(190, 150, 105, 0.4)",
+                borderRadius: "16px",
+                background: "rgba(159, 53, 79, 0.07)"
+              }}
+            >
+              <div className="eyebrow">PENDO TRUST & SAFETY</div>
+              <h2 style={{ margin: "8px 0" }}>Reports & moderation</h2>
+              <p className="subtitle">
+                Review member reports, document decisions and track moderation outcomes.
+              </p>
+
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", margin: "14px 0" }}>
+                {[
+                  ["all", "All reports"],
+                  ["pending", "Pending"],
+                  ["under_review", "Under review"],
+                  ["resolved", "Resolved"],
+                  ["dismissed", "Dismissed"]
+                ].map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={adminReportStatus === value ? "primary-button" : "logout-button"}
+                    onClick={() => setAdminReportStatus(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="logout-button"
+                  onClick={() => loadAdminReports({ offset: 0, append: false })}
+                  disabled={adminReportsLoading}
+                >
+                  Refresh
+                </button>
+              </div>
+
+              {adminReportsError && (
+                <p className="error-message" role="alert">{adminReportsError}</p>
+              )}
+              {adminReportsLoading && (
+                <p className="subtitle">Loading reports...</p>
+              )}
+              {!adminReportsLoading && adminReports.length === 0 && !adminReportsError && (
+                <p className="subtitle">No reports found in this category.</p>
+              )}
+
+              <div style={{ display: "grid", gap: "14px" }}>
+                {adminReports.map(report => {
+                  const draft = adminReportDrafts[report.id] || {
+                    status: report.status || "pending",
+                    notes: report.review_notes || ""
+                  };
+
+                  return (
+                    <article
+                      key={report.id}
+                      style={{
+                        padding: "14px",
+                        borderRadius: "12px",
+                        border: "1px solid rgba(190, 150, 105, 0.25)",
+                        background: "rgba(255,255,255,0.04)"
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
+                        <strong>Report: {report.reason || "Unspecified reason"}</strong>
+                        <small style={{
+                          color: report.status === "pending" ? "#e5b86b" :
+                            report.status === "resolved" ? "#70c99a" :
+                            report.status === "dismissed" ? "#e5a0a0" : "#b8c7e0"
+                        }}>
+                          {(report.status || "pending").replace("_", " ").toUpperCase()}
+                        </small>
+                      </div>
+
+                      <div style={{ display: "grid", gap: "5px", marginTop: "10px", fontSize: "0.9rem" }}>
+                        <div><strong>Reporter:</strong> {report.reporter_name || "Unknown member"}</div>
+                        <div><strong>Reported member:</strong> {report.reported_user_name || "Unknown member"}</div>
+                        <div><strong>Submitted:</strong> {report.created_at ? new Date(report.created_at).toLocaleString() : "Date unavailable"}</div>
+                      </div>
+
+                      <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: "12px 0" }}>
+                        {report.details || "No additional details provided."}
+                      </p>
+
+                      {report.reviewed_at && (
+                        <small className="subtitle">
+                          Last reviewed: {new Date(report.reviewed_at).toLocaleString()}
+                        </small>
+                      )}
+
+                      <label style={{ display: "block", marginTop: "12px" }}>
+                        Moderation status
+                      </label>
+                      <select
+                        value={draft.status}
+                        onChange={event => setAdminReportDrafts(current => ({
+                          ...current,
+                          [report.id]: { ...draft, status: event.target.value }
+                        }))}
+                        style={{ width: "100%", marginTop: "6px" }}
+                      >
+                        <option value="pending">Pending</option>
+                        <option value="under_review">Under review</option>
+                        <option value="resolved">Resolved</option>
+                        <option value="dismissed">Dismissed</option>
+                      </select>
+
+                      <label style={{ display: "block", marginTop: "12px" }}>
+                        Moderator notes
+                      </label>
+                      <textarea
+                        value={draft.notes}
+                        maxLength={5000}
+                        rows={3}
+                        placeholder="Record the review findings and action taken..."
+                        onChange={event => setAdminReportDrafts(current => ({
+                          ...current,
+                          [report.id]: { ...draft, notes: event.target.value }
+                        }))}
+                        style={{ width: "100%", marginTop: "6px", resize: "vertical" }}
+                      />
+
+                      <button
+                        type="button"
+                        className="primary-button"
+                        style={{ marginTop: "10px" }}
+                        disabled={adminReportActionId === report.id}
+                        onClick={() => saveAdminReportReview(report)}
+                      >
+                        {adminReportActionId === report.id ? "Saving review..." : "Save moderation review"}
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {adminReportsHasMore && (
+                <button
+                  type="button"
+                  className="logout-button"
+                  style={{ marginTop: "14px" }}
+                  disabled={adminReportsLoading}
+                  onClick={() => loadAdminReports({ offset: adminReportsOffset, append: true })}
+                >
+                  Load more reports
+                </button>
+              )}
+
+              <p className="subtitle" style={{ marginTop: "12px", fontSize: "0.78rem" }}>
+                Moderation decisions record the reviewing administrator or moderator and the review timestamp.
               </p>
             </section>
           )}
