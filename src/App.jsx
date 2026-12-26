@@ -98,6 +98,15 @@ export default function App() {
   const [adminReportActionId, setAdminReportActionId] = useState(null);
   const ADMIN_REPORTS_PAGE_SIZE = 20;
 
+  // Platform settings state
+  const [adminSettings, setAdminSettings] = useState({});
+  const [adminSettingsLoading, setAdminSettingsLoading] = useState(false);
+  const [adminSettingsError, setAdminSettingsError] = useState("");
+  const [adminSettingsMessage, setAdminSettingsMessage] = useState("");
+  const [adminSettingSaving, setAdminSettingSaving] = useState("");
+  const [adminSettingsLoaded, setAdminSettingsLoaded] = useState(false);
+
+
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -317,6 +326,93 @@ export default function App() {
       setAdminMembers([]);
     }
   }, [adminCheck, adminMemberStatus]);
+
+  async function loadAdminSettings() {
+    if (adminCheck !== "admin") return;
+
+    setAdminSettingsLoading(true);
+    setAdminSettingsError("");
+    setAdminSettingsMessage("");
+
+    const { data, error } = await supabase.rpc("pendo_admin_get_settings");
+
+    setAdminSettingsLoading(false);
+
+    if (error) {
+      setAdminSettingsError(error.message || "Could not load platform settings.");
+      return;
+    }
+
+    const nextSettings = {};
+    (data || []).forEach(item => {
+      nextSettings[item.setting_key] = item.setting_value;
+    });
+    setAdminSettings(nextSettings);
+    setAdminSettingsLoaded(true);
+  }
+
+  async function saveAdminSetting(settingKey) {
+    const settingValue = adminSettings[settingKey];
+    if (settingValue === undefined || settingValue === null) {
+      setAdminSettingsError("A setting value is required.");
+      return;
+    }
+
+    if (settingKey === "platform_name" && String(settingValue).trim().length < 2) {
+      setAdminSettingsError("Platform name must contain at least 2 characters.");
+      return;
+    }
+    if (settingKey === "minimum_age" &&
+        (!Number.isInteger(Number(settingValue)) || Number(settingValue) < 18 || Number(settingValue) > 100)) {
+      setAdminSettingsError("Minimum age must be a whole number between 18 and 100.");
+      return;
+    }
+    if (settingKey === "support_email" && String(settingValue).length > 254) {
+      setAdminSettingsError("Support email is too long.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      settingKey === "maintenance_mode" && settingValue === true
+        ? "Enable maintenance mode? Members may be unable to use the platform."
+        : `Save the "${settingKey.replaceAll("_", " ")}" setting?`
+    );
+    if (!confirmed) return;
+
+    setAdminSettingSaving(settingKey);
+    setAdminSettingsError("");
+    setAdminSettingsMessage("");
+
+    let valueToSave = settingValue;
+    if (settingKey === "minimum_age") valueToSave = Number(settingValue);
+    if (settingKey === "platform_name" || settingKey === "support_email") {
+      valueToSave = String(settingValue).trim();
+    }
+
+    const { error } = await supabase.rpc("pendo_admin_update_setting", {
+      p_setting_key: settingKey,
+      p_setting_value: valueToSave
+    });
+
+    setAdminSettingSaving("");
+
+    if (error) {
+      setAdminSettingsError(error.message || "Could not save this setting.");
+      return;
+    }
+
+    setAdminSettings(current => ({ ...current, [settingKey]: valueToSave }));
+    setAdminSettingsMessage(`${settingKey.replaceAll("_", " ")} saved successfully.`);
+  }
+
+  useEffect(() => {
+    if (adminCheck === "admin") {
+      loadAdminSettings();
+    } else {
+      setAdminSettings({});
+      setAdminSettingsLoaded(false);
+    }
+  }, [adminCheck]);
 
   useEffect(() => {
     return () => {
@@ -1604,6 +1700,169 @@ export default function App() {
 
               <p className="subtitle" style={{ marginTop: "12px", fontSize: "0.78rem" }}>
                 Moderation decisions record the reviewing administrator or moderator and the review timestamp.
+              </p>
+            </section>
+          )}
+
+          {adminCheck === "admin" && (
+            <section
+              aria-label="Platform settings"
+              style={{
+                margin: "20px 0",
+                padding: "18px",
+                border: "1px solid rgba(190, 150, 105, 0.4)",
+                borderRadius: "16px",
+                background: "rgba(255,255,255,0.04)"
+              }}
+            >
+              <div className="eyebrow">PENDO ADMINISTRATION</div>
+              <h2 style={{ margin: "8px 0" }}>Platform settings</h2>
+              <p className="subtitle">
+                Manage platform-wide controls. Changes are saved securely and record the administrator and update time.
+              </p>
+
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", margin: "14px 0" }}>
+                <button
+                  type="button"
+                  className="logout-button"
+                  onClick={loadAdminSettings}
+                  disabled={adminSettingsLoading}
+                >
+                  {adminSettingsLoading ? "Refreshing..." : "Refresh settings"}
+                </button>
+              </div>
+
+              {adminSettingsError && (
+                <p className="error-message" role="alert">{adminSettingsError}</p>
+              )}
+              {adminSettingsMessage && (
+                <p role="status" style={{ color: "#70c99a" }}>{adminSettingsMessage}</p>
+              )}
+              {adminSettingsLoading && !adminSettingsLoaded && (
+                <p className="subtitle">Loading platform settings...</p>
+              )}
+
+              {adminSettingsLoaded && (
+                <div style={{ display: "grid", gap: "14px" }}>
+                  <article style={{ padding: "14px", borderRadius: "12px", border: "1px solid rgba(190,150,105,0.25)" }}>
+                    <strong>Platform identity</strong>
+                    <label htmlFor="pendo-setting-platform-name" style={{ display: "block", marginTop: "12px" }}>
+                      Platform name
+                    </label>
+                    <input
+                      id="pendo-setting-platform-name"
+                      type="text"
+                      maxLength={80}
+                      value={adminSettings.platform_name ?? ""}
+                      onChange={event => setAdminSettings(current => ({ ...current, platform_name: event.target.value }))}
+                      style={{ width: "100%", marginTop: "6px" }}
+                    />
+                    <button
+                      type="button"
+                      className="primary-button"
+                      style={{ marginTop: "10px" }}
+                      disabled={adminSettingSaving === "platform_name"}
+                      onClick={() => saveAdminSetting("platform_name")}
+                    >
+                      {adminSettingSaving === "platform_name" ? "Saving..." : "Save platform name"}
+                    </button>
+
+                    <label htmlFor="pendo-setting-support-email" style={{ display: "block", marginTop: "16px" }}>
+                      Support email
+                    </label>
+                    <input
+                      id="pendo-setting-support-email"
+                      type="email"
+                      maxLength={254}
+                      value={adminSettings.support_email ?? ""}
+                      onChange={event => setAdminSettings(current => ({ ...current, support_email: event.target.value }))}
+                      placeholder="support@example.com"
+                      style={{ width: "100%", marginTop: "6px" }}
+                    />
+                    <button
+                      type="button"
+                      className="primary-button"
+                      style={{ marginTop: "10px" }}
+                      disabled={adminSettingSaving === "support_email"}
+                      onClick={() => saveAdminSetting("support_email")}
+                    >
+                      {adminSettingSaving === "support_email" ? "Saving..." : "Save support email"}
+                    </button>
+                  </article>
+
+                  <article style={{ padding: "14px", borderRadius: "12px", border: "1px solid rgba(190,150,105,0.25)" }}>
+                    <strong>Platform access and features</strong>
+                    {[
+                      ["maintenance_mode", "Maintenance mode", "Restricts normal platform access only if the application is wired to enforce it."],
+                      ["registrations_enabled", "New member registrations", "Allow or disallow new account registration."],
+                      ["messaging_enabled", "Member messaging", "Allow or disallow messaging."],
+                      ["likes_enabled", "Member likes", "Allow or disallow sending likes."],
+                      ["discovery_enabled", "Member discovery", "Allow or disallow profile discovery."]
+                    ].map(([key, label, description]) => (
+                      <div key={key} style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "12px",
+                        flexWrap: "wrap",
+                        padding: "12px 0",
+                        borderBottom: "1px solid rgba(190,150,105,0.15)"
+                      }}>
+                        <div style={{ flex: "1 1 220px" }}>
+                          <div><strong>{label}</strong></div>
+                          <small className="subtitle">{description}</small>
+                        </div>
+                        <button
+                          type="button"
+                          className={adminSettings[key] ? "primary-button" : "logout-button"}
+                          disabled={adminSettingSaving === key}
+                          onClick={() => setAdminSettings(current => ({ ...current, [key]: !current[key] }))}
+                          aria-pressed={Boolean(adminSettings[key])}
+                        >
+                          {adminSettings[key] ? "Enabled" : "Disabled"}
+                        </button>
+                        <button
+                          type="button"
+                          className="logout-button"
+                          disabled={adminSettingSaving === key}
+                          onClick={() => saveAdminSetting(key)}
+                        >
+                          {adminSettingSaving === key ? "Saving..." : "Save"}
+                        </button>
+                      </div>
+                    ))}
+                  </article>
+
+                  <article style={{ padding: "14px", borderRadius: "12px", border: "1px solid rgba(190,150,105,0.25)" }}>
+                    <strong>Membership requirements</strong>
+                    <label htmlFor="pendo-setting-minimum-age" style={{ display: "block", marginTop: "12px" }}>
+                      Minimum membership age
+                    </label>
+                    <input
+                      id="pendo-setting-minimum-age"
+                      type="number"
+                      min={18}
+                      max={100}
+                      step={1}
+                      value={adminSettings.minimum_age ?? 18}
+                      onChange={event => setAdminSettings(current => ({ ...current, minimum_age: event.target.value }))}
+                      style={{ width: "100%", marginTop: "6px" }}
+                    />
+                    <button
+                      type="button"
+                      className="primary-button"
+                      style={{ marginTop: "10px" }}
+                      disabled={adminSettingSaving === "minimum_age"}
+                      onClick={() => saveAdminSetting("minimum_age")}
+                    >
+                      {adminSettingSaving === "minimum_age" ? "Saving..." : "Save minimum age"}
+                    </button>
+                  </article>
+                </div>
+              )}
+
+              <p className="subtitle" style={{ marginTop: "14px", fontSize: "0.78rem" }}>
+                Note: saving a setting stores it in the database. Features such as maintenance mode, registration restrictions, and messaging/discovery controls must also be enforced in their respective application flows before they affect members.
               </p>
             </section>
           )}
