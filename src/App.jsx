@@ -16,6 +16,20 @@ export default function App() {
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState("");
 
+  // Discovery feed state
+  const [members, setMembers] = useState([]);
+  const [discoveryLoading, setDiscoveryLoading] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState("");
+  const [discoveryMode, setDiscoveryMode] = useState("discover");
+  const [discoveryFilters, setDiscoveryFilters] = useState({
+    gender: "",
+    country: "",
+    city: "",
+    minAge: "18",
+    maxAge: "100",
+    interest: ""
+  });
+
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -56,6 +70,14 @@ export default function App() {
     };
   }, [photoPreview]);
 
+  useEffect(() => {
+    if (session?.user?.id) {
+      loadDiscovery("discover");
+    } else {
+      setMembers([]);
+    }
+  }, [session?.user?.id]);
+
   async function loadProfile(userId) {
     const { data, error } = await supabase
       .from("profiles")
@@ -69,6 +91,43 @@ export default function App() {
     }
 
     setProfile(data);
+  }
+
+  async function loadDiscovery(mode = discoveryMode) {
+    if (!session?.user?.id) return;
+
+    setDiscoveryLoading(true);
+    setDiscoveryError("");
+    setDiscoveryMode(mode);
+
+    const { data, error } = await supabase.rpc("pendo_discover_members", {
+      p_gender: discoveryFilters.gender || null,
+      p_country: discoveryFilters.country.trim() || null,
+      p_city: discoveryFilters.city.trim() || null,
+      p_min_age: Number.parseInt(discoveryFilters.minAge, 10) || 18,
+      p_max_age: Number.parseInt(discoveryFilters.maxAge, 10) || 100,
+      p_interest: discoveryFilters.interest.trim() || null,
+      p_who_likes_you: mode === "likes",
+      p_limit: 20,
+      p_offset: 0
+    });
+
+    if (error) {
+      setMembers([]);
+      setDiscoveryError(error.message || "Could not load member discovery.");
+    } else {
+      setMembers(data || []);
+    }
+
+    setDiscoveryLoading(false);
+  }
+
+  function updateDiscoveryFilter(event) {
+    const { name, value } = event.target;
+    setDiscoveryFilters(previous => ({
+      ...previous,
+      [name]: value
+    }));
   }
 
   function updateField(event) {
@@ -422,6 +481,187 @@ export default function App() {
           <div className="eyebrow">YOUR PENDO PROFILE</div>
           <h1>Hello, {profile?.display_name || session.user.email}</h1>
           <p className="subtitle">Let's help people discover the real you.</p>
+
+          <section
+            aria-label="Member discovery"
+            style={{
+              margin: "24px 0",
+              padding: "20px",
+              border: "1px solid rgba(190, 150, 105, 0.3)",
+              borderRadius: "18px",
+              background: "rgba(255,255,255,0.04)"
+            }}
+          >
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", marginBottom: "18px" }}>
+              <button
+                type="button"
+                className={discoveryMode === "discover" ? "primary-button" : "logout-button"}
+                onClick={() => loadDiscovery("discover")}
+                disabled={discoveryLoading}
+              >
+                Discover
+              </button>
+              <button
+                type="button"
+                className={discoveryMode === "likes" ? "primary-button" : "logout-button"}
+                onClick={() => loadDiscovery("likes")}
+                disabled={discoveryLoading}
+              >
+                Who Likes You
+              </button>
+            </div>
+
+            <h2 style={{ margin: "0 0 8px", fontFamily: "inherit", fontSize: "1.2rem" }}>
+              {discoveryMode === "likes" ? "People who like you" : "Discover worldwide"}
+            </h2>
+            <p style={{ margin: "0 0 16px", opacity: 0.78, fontSize: "0.9rem" }}>
+              {discoveryMode === "likes"
+                ? "Members who have already liked your profile."
+                : "Explore eligible members around the world. Use the filters to narrow your search."}
+            </p>
+
+            <div style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(135px, 1fr))",
+              gap: "10px",
+              marginBottom: "14px"
+            }}>
+              <label style={{ display: "grid", gap: "5px" }}>
+                <span>Gender</span>
+                <select name="gender" value={discoveryFilters.gender} onChange={updateDiscoveryFilter}>
+                  <option value="">Any gender</option>
+                  <option value="Woman">Woman</option>
+                  <option value="Man">Man</option>
+                  <option value="Non-binary">Non-binary</option>
+                </select>
+              </label>
+
+              <label style={{ display: "grid", gap: "5px" }}>
+                <span>Country</span>
+                <input name="country" value={discoveryFilters.country} onChange={updateDiscoveryFilter} placeholder="Any country" />
+              </label>
+
+              <label style={{ display: "grid", gap: "5px" }}>
+                <span>City</span>
+                <input name="city" value={discoveryFilters.city} onChange={updateDiscoveryFilter} placeholder="Any city" />
+              </label>
+
+              <label style={{ display: "grid", gap: "5px" }}>
+                <span>Minimum age</span>
+                <input name="minAge" type="number" min="18" max="100" value={discoveryFilters.minAge} onChange={updateDiscoveryFilter} />
+              </label>
+
+              <label style={{ display: "grid", gap: "5px" }}>
+                <span>Maximum age</span>
+                <input name="maxAge" type="number" min="18" max="100" value={discoveryFilters.maxAge} onChange={updateDiscoveryFilter} />
+              </label>
+
+              <label style={{ display: "grid", gap: "5px" }}>
+                <span>Interest</span>
+                <input name="interest" value={discoveryFilters.interest} onChange={updateDiscoveryFilter} placeholder="e.g. Travel" />
+              </label>
+            </div>
+
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => loadDiscovery(discoveryMode)}
+              disabled={discoveryLoading}
+            >
+              {discoveryLoading ? "Searching..." : "Apply filters"}
+            </button>
+
+            {discoveryError && (
+              <p className="error-message" role="alert" style={{ marginTop: "14px" }}>
+                Discovery error: {discoveryError}
+              </p>
+            )}
+
+            {!discoveryLoading && !discoveryError && members.length === 0 && (
+              <p style={{ marginTop: "16px", opacity: 0.8 }}>
+                {discoveryMode === "likes"
+                  ? "No one has liked your profile yet."
+                  : "No members match these filters yet. Try widening your search."}
+              </p>
+            )}
+
+            <div style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+              gap: "14px",
+              marginTop: "18px"
+            }}>
+              {members.map(member => {
+                const photoUrl = getProfilePhotoUrl(member.avatar_path);
+                return (
+                  <article
+                    key={member.member_id}
+                    style={{
+                      padding: "15px",
+                      borderRadius: "15px",
+                      border: "1px solid rgba(190, 150, 105, 0.25)",
+                      background: "rgba(0,0,0,0.12)"
+                    }}
+                  >
+                    {photoUrl ? (
+                      <img
+                        src={photoUrl}
+                        alt={`${member.display_name}'s profile`}
+                        loading="lazy"
+                        style={{
+                          width: "100%",
+                          height: "190px",
+                          objectFit: "cover",
+                          borderRadius: "11px",
+                          marginBottom: "10px"
+                        }}
+                      />
+                    ) : (
+                      <div style={{
+                        height: "150px",
+                        display: "grid",
+                        placeItems: "center",
+                        borderRadius: "11px",
+                        background: "rgba(201,164,106,0.12)",
+                        fontSize: "2.5rem",
+                        marginBottom: "10px"
+                      }}>♡</div>
+                    )}
+
+                    <h3 style={{ margin: "4px 0", fontSize: "1.08rem" }}>
+                      {member.display_name}{member.age ? `, ${member.age}` : ""}
+                    </h3>
+                    <p style={{ margin: "4px 0 8px", opacity: 0.75, fontSize: "0.88rem" }}>
+                      {[member.city, member.country].filter(Boolean).join(", ") || "Location not provided"}
+                    </p>
+                    {member.bio && <p style={{ margin: "8px 0", fontSize: "0.9rem" }}>{member.bio}</p>}
+                    {member.interests?.length > 0 && (
+                      <p style={{ margin: "8px 0", fontSize: "0.82rem", opacity: 0.8 }}>
+                        Interests: {member.interests.join(", ")}
+                      </p>
+                    )}
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "10px" }}>
+                      {member.has_liked_you && (
+                        <span style={{ padding: "5px 8px", borderRadius: "20px", background: "rgba(201,164,106,0.18)", fontSize: "0.76rem" }}>
+                          Likes you
+                        </span>
+                      )}
+                      {member.has_liked_them && (
+                        <span style={{ padding: "5px 8px", borderRadius: "20px", background: "rgba(201,164,106,0.18)", fontSize: "0.76rem" }}>
+                          You liked them
+                        </span>
+                      )}
+                      {member.has_liked_you && member.has_liked_them && (
+                        <span style={{ padding: "5px 8px", borderRadius: "20px", background: "rgba(201,164,106,0.28)", fontSize: "0.76rem" }}>
+                          It's a match
+                        </span>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
 
           <section
             aria-label="Profile photo"
