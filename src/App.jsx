@@ -1458,12 +1458,12 @@ export default function App() {
         .member-nav-icon { position:relative; display:grid; place-items:center; width:42px; height:42px; border:1px solid rgba(255,255,255,.13) !important; border-radius:14px; color:#fff !important; background:rgba(255,255,255,.065) !important; font-size:1.3rem; cursor:pointer; transition:transform .2s ease,background .2s ease,border-color .2s ease; }
         .member-nav-icon:hover { transform:translateY(-2px); background:rgba(240,68,112,.18) !important; border-color:rgba(240,68,112,.5) !important; }
         .member-nav-icon i { position:absolute; top:-5px; right:-5px; min-width:18px; height:18px; padding:0 4px; display:grid; place-items:center; border-radius:20px; background:#f04470; color:#fff; font-size:.65rem; font-style:normal; font-weight:800; border:2px solid #180e16; }
-        .inbox-backdrop { position:fixed; inset:0; z-index:1100; display:flex; align-items:center; justify-content:center; padding:18px; background:rgba(5,3,7,.78); backdrop-filter:blur(12px); animation:pendoFade .2s ease both; }
-        .inbox-dialog { width:min(100%,1080px); max-height:92vh; overflow:auto; padding:clamp(14px,2.5vw,24px); border:1px solid rgba(255,255,255,.14); border-radius:24px; background:linear-gradient(145deg,#281522,#100b12 78%); box-shadow:0 30px 100px rgba(0,0,0,.65); animation:pendoModalIn .28s cubic-bezier(.2,.8,.2,1) both; }
+        .inbox-backdrop { position:fixed; inset:0; z-index:1100; display:flex; align-items:flex-start; justify-content:center; padding:clamp(76px,9vh,108px) 18px 18px; background:rgba(5,3,7,.78); backdrop-filter:blur(12px); animation:pendoFade .2s ease both; }
+        .inbox-dialog { width:min(100%,1080px); max-height:calc(100dvh - clamp(94px,11vh,126px)); overflow:auto; padding:clamp(14px,2.5vw,24px); border:1px solid rgba(255,255,255,.14); border-radius:24px; background:linear-gradient(145deg,#281522,#100b12 78%); box-shadow:0 30px 100px rgba(0,0,0,.65); animation:pendoDropIn .32s cubic-bezier(.2,.8,.2,1) both; }
         .inbox-dialog-header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
         .inbox-dialog-header h2 { margin:3px 0; }
         #pendo-notifications { scroll-margin-top:90px; }
-        @media(max-width:700px) { .member-nav-actions { gap:6px; } .member-nav-icon { width:38px; height:38px; border-radius:12px; } .inbox-backdrop { padding:0; align-items:flex-end; } .inbox-dialog { width:100%; max-height:94vh; border-radius:24px 24px 0 0; padding:16px 12px max(18px,env(safe-area-inset-bottom)); } }
+        @media(max-width:700px) { .member-nav-actions { gap:6px; } .member-nav-icon { width:38px; height:38px; border-radius:12px; } .inbox-backdrop { align-items:flex-start; padding:76px 10px max(12px,env(safe-area-inset-bottom)); } .inbox-dialog { width:100%; max-height:calc(100dvh - 90px - env(safe-area-inset-bottom)); border-radius:20px; padding:16px 12px; } }
         .profile-summary-card { display:flex; align-items:center; gap:22px; margin:24px 0 !important; padding:22px !important; border:1px solid rgba(255,255,255,.10); border-radius:22px; background:linear-gradient(135deg,rgba(255,255,255,.06),rgba(255,255,255,.02)); box-shadow:0 16px 44px rgba(0,0,0,.18); animation:pendoRise .5s ease both; }
         .profile-summary-photo-wrap { position:relative; flex:0 0 auto; width:116px; height:116px; }
         .profile-summary-photo { width:116px; height:116px; display:block; object-fit:cover; border-radius:50%; border:3px solid #d7ad78; box-shadow:0 8px 26px rgba(0,0,0,.3); }
@@ -1472,8 +1472,8 @@ export default function App() {
         .profile-summary-copy { min-width:0; flex:1; }.profile-summary-copy h2 { margin:6px 0 !important; font-size:1.3rem; }
         .profile-summary-copy p { margin:4px 0 8px; color:#c4b2bd; line-height:1.5; }.profile-summary-meta { color:#e7bd85; font-size:.85rem; margin-bottom:10px; }
         .profile-summary-edit-link { padding:0; border:0; background:transparent; color:#f28ba6; font-weight:800; cursor:pointer; }
-        .profile-editor-backdrop { position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(5,3,7,.78); backdrop-filter:blur(12px); animation:pendoFade .2s ease both; }
-        .profile-editor-modal { width:min(100%,720px); max-height:min(90vh,900px); overflow:auto; padding:clamp(18px,3vw,30px); border:1px solid rgba(255,255,255,.14); border-radius:24px; background:linear-gradient(145deg,#281522,#100b12 78%); box-shadow:0 30px 100px rgba(0,0,0,.65); animation:pendoModalIn .28s cubic-bezier(.2,.8,.2,1) both; }
+        .profile-editor-backdrop { position:fixed; inset:0; z-index:1000; display:flex; align-items:flex-start; justify-content:center; padding:clamp(76px,9vh,108px) 18px 18px; background:rgba(5,3,7,.78); backdrop-filter:blur(12px); animation:pendoFade .2s ease both; }
+        .profile-editor-modal { width:min(100%,720px); max-height:calc(100dvh - clamp(94px,11vh,126px)); overflow:auto; padding:clamp(18px,3vw,30px); border:1px solid rgba(255,255,255,.14); border-radius:24px; background:linear-gradient(145deg,#281522,#100b12 78%); box-shadow:0 30px 100px rgba(0,0,0,.65); animation:pendoDropIn .32s cubic-bezier(.2,.8,.2,1) both; }
         .profile-editor-header { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:20px; }.profile-editor-header h2 { margin:5px 0 !important; font-size:1.55rem; }.profile-editor-header p { margin:0; color:#c4b2bd; font-size:.9rem; }
         .profile-editor-close { width:38px; height:38px; flex:0 0 auto; border:1px solid rgba(255,255,255,.14) !important; border-radius:50%; color:#fff !important; background:rgba(255,255,255,.07) !important; font-size:1.5rem; }
         .profile-photo-editor-panel { display:flex; align-items:center; gap:18px; padding:16px; margin-bottom:20px; border:1px solid rgba(255,255,255,.09); border-radius:17px; background:rgba(255,255,255,.035); }
@@ -1482,7 +1482,7 @@ export default function App() {
         .profile-editor-fields { display:grid; grid-template-columns:1fr 1fr; gap:10px 14px; }.profile-editor-fields label { align-self:end; color:#c7aab5; font-size:.82rem; font-weight:700; }
         .profile-editor-fields input,.profile-editor-fields select,.profile-editor-fields textarea { width:100%; min-width:0; }.profile-editor-fields textarea { grid-column:1 / -1; }
         .profile-editor-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:20px; padding-top:16px; border-top:1px solid rgba(255,255,255,.09); }
-        @keyframes pendoFade { from { opacity:0; } to { opacity:1; } } @keyframes pendoModalIn { from { opacity:0; transform:translateY(18px) scale(.985); } to { opacity:1; transform:translateY(0) scale(1); } }
+        @keyframes pendoFade { from { opacity:0; } to { opacity:1; } } @keyframes pendoModalIn { from { opacity:0; transform:translateY(18px) scale(.985); } to { opacity:1; transform:translateY(0) scale(1); } } @keyframes pendoDropIn { from { opacity:0; transform:translateY(-16px); } to { opacity:1; transform:translateY(0); } }
         footer { max-width:1440px; margin:28px auto 0 !important; color:#806b78 !important; font-size:.78rem; text-align:center; }
         @keyframes pendoRise { from { opacity:0; transform:translateY(18px); } to { opacity:1; transform:translateY(0); } }
         @keyframes pendoCardIn { from { opacity:0; transform:translateY(14px) scale(.985); } to { opacity:1; transform:translateY(0) scale(1); } }
@@ -1490,8 +1490,8 @@ export default function App() {
           .profile-summary-card { align-items:flex-start; gap:14px; padding:16px !important; }
           .profile-summary-photo-wrap,.profile-summary-photo { width:88px; height:88px; }
           .profile-photo-edit-button { width:34px; height:34px; font-size:1.05rem; }
-          .profile-editor-backdrop { align-items:flex-end; padding:0; }
-          .profile-editor-modal { width:100%; max-height:92vh; border-radius:24px 24px 0 0; padding:20px 16px max(22px,env(safe-area-inset-bottom)); }
+          .profile-editor-backdrop { align-items:flex-start; padding:76px 10px max(12px,env(safe-area-inset-bottom)); }
+          .profile-editor-modal { width:100%; max-height:calc(100dvh - 90px - env(safe-area-inset-bottom)); border-radius:20px; padding:20px 16px; }
           .profile-photo-editor-panel { align-items:flex-start; }.profile-photo-editor-preview { width:76px; height:76px; }
           .profile-editor-fields { grid-template-columns:1fr; gap:8px; }.profile-editor-fields textarea { grid-column:auto; }
           .profile-editor-actions { position:sticky; bottom:-1px; background:linear-gradient(180deg,rgba(16,11,18,.88),#100b12 28%); padding:14px 0 2px; }
