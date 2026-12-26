@@ -3,7 +3,30 @@ import { supabase, supabaseConfigured } from "./lib/supabase";
 
 const PHOTO_BUCKET = "profile-photos";
 const MAX_PHOTO_SIZE = 5 * 1024 * 1024;
+
 const ALLOWED_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+function formatLastSeen(timestamp) {
+  if (!timestamp) return "Last seen recently";
+
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return "Last seen recently";
+
+  const now = Date.now();
+  const elapsed = Math.max(0, now - date.getTime());
+  const minutes = Math.floor(elapsed / 60000);
+
+  if (minutes < 1) return "Last seen just now";
+  if (minutes < 60) return `Last seen ${minutes}m ago`;
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `Last seen ${hours}h ago`;
+
+  return `Last seen ${date.toLocaleDateString([], {
+    day: "numeric",
+    month: "short"
+  })}`;
+}
 
 export default function App() {
   const [mode, setMode] = useState("signup");
@@ -40,6 +63,7 @@ export default function App() {
   const [messageDraft, setMessageDraft] = useState("");
   const [sendingMessage, setSendingMessage] = useState(false);
   const [messagingError, setMessagingError] = useState("");
+  const [onlineMemberIds, setOnlineMemberIds] = useState([]);
 
   const [form, setForm] = useState({
     name: "",
@@ -91,6 +115,76 @@ export default function App() {
       setSelectedConversation(null);
       setChatMessages([]);
     }
+  }, [session?.user?.id]);
+
+  // Track connected members with Supabase Realtime Presence.
+  // Refresh this member's last-seen timestamp while the app is visible.
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId || !supabase) {
+      setOnlineMemberIds([]);
+      return;
+    }
+
+    let active = true;
+    const presenceChannel = supabase.channel("pendo-presence-global", {
+      config: { presence: { key: userId } }
+    });
+
+    const syncOnlineMembers = () => {
+      if (!active) return;
+
+      const presenceState = presenceChannel.presenceState();
+      const memberIds = Object.values(presenceState)
+        .flat()
+        .map(entry => entry?.user_id)
+        .filter(Boolean);
+
+      setOnlineMemberIds([...new Set(memberIds)]);
+    };
+
+    presenceChannel
+      .on("presence", { event: "sync" }, syncOnlineMembers)
+      .on("presence", { event: "join" }, syncOnlineMembers)
+      .on("presence", { event: "leave" }, syncOnlineMembers)
+      .subscribe(async status => {
+        if (status === "SUBSCRIBED") {
+          await presenceChannel.track({
+            user_id: userId,
+            online_at: new Date().toISOString()
+          });
+          syncOnlineMembers();
+        }
+      });
+
+    const updateLastSeen = async () => {
+      if (document.visibilityState !== "visible") return;
+
+      const { error: presenceError } = await supabase.rpc(
+        "pendo_update_last_seen"
+      );
+
+      if (presenceError) {
+        console.warn("Pendo last-seen update failed:", presenceError.message);
+      }
+    };
+
+    updateLastSeen();
+    const heartbeat = window.setInterval(updateLastSeen, 60000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") updateLastSeen();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      active = false;
+      window.clearInterval(heartbeat);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      supabase.removeChannel(presenceChannel);
+      setOnlineMemberIds(previous => previous.filter(id => id !== userId));
+    };
   }, [session?.user?.id]);
 
   // Subscribe to new messages in the currently open conversation.
@@ -232,7 +326,7 @@ export default function App() {
 
       const { data: otherProfiles, error: profilesError } = await supabase
         .from("profiles")
-        .select("id, display_name, avatar_path, country, city")
+        .select("id, display_name, avatar_path, country, city, last_seen_at")
         .in("id", otherIds);
 
       if (profilesError) throw profilesError;
@@ -945,6 +1039,9 @@ export default function App() {
                 </h2>
                 <p style={{ margin: 0, opacity: 0.75, fontSize: "0.88rem" }}>
                   Chat privately with people you've matched with.
+                  <span style={{ marginLeft: "9px", color: "#42c982", whiteSpace: "nowrap" }}>
+                    ● You're online
+                  </span>
                 </p>
               </div>
               <button
@@ -1034,6 +1131,16 @@ export default function App() {
                           <strong style={{ display: "block", fontSize: "0.87rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {person?.display_name || "Pendo member"}
                           </strong>
+                          <span style={{
+                            display: "block",
+                            fontSize: "0.7rem",
+                            color: onlineMemberIds.includes(person?.id) ? "#42c982" : "inherit",
+                            opacity: onlineMemberIds.includes(person?.id) ? 1 : 0.62
+                          }}>
+                            {onlineMemberIds.includes(person?.id)
+                              ? "● Online"
+                              : formatLastSeen(person?.last_seen_at)}
+                          </span>
                           <span style={{ display: "block", fontSize: "0.75rem", opacity: 0.68, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {conversation.lastMessage?.body || "Start a conversation"}
                           </span>
@@ -1083,7 +1190,15 @@ export default function App() {
                       )}
                       <div>
                         <strong>{selectedConversation.otherMember?.display_name || "Pendo member"}</strong>
-                        <div style={{ fontSize: "0.75rem", opacity: 0.65 }}>Private conversation</div>
+                        <div style={{
+                          fontSize: "0.75rem",
+                          color: onlineMemberIds.includes(selectedConversation.otherMember?.id) ? "#42c982" : "inherit",
+                          opacity: onlineMemberIds.includes(selectedConversation.otherMember?.id) ? 1 : 0.68
+                        }}>
+                          {onlineMemberIds.includes(selectedConversation.otherMember?.id)
+                            ? "● Online"
+                            : formatLastSeen(selectedConversation.otherMember?.last_seen_at)}
+                        </div>
                       </div>
                     </div>
 
